@@ -9,17 +9,17 @@ import AttributionForm from '@/components/AttributionForm'
 import { adminClient, changeLoginEmail, listLogins, MIN_PASSWORD, setLoginPassword } from '@/lib/supabase/admin'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
-const ROLES = ['setter', 'triager', 'closer', 'manager'] as const
+import { ROLES } from '@/lib/auth'
 const back = (p: Record<string, string>): never => redirect(`/admin?${q(p)}`)
 
 function readRep(formData: FormData) {
   const name = String(formData.get('name') ?? '').trim()
   const email = String(formData.get('email') ?? '').trim().toLowerCase()
-  const role = String(formData.get('role') ?? '')
+  const roles = ROLES.filter((r) => formData.getAll('roles').includes(r))
   if (!name) return { error: 'Enter a name.' }
   if (!/^\S+@\S+\.\S+$/.test(email)) return { error: 'Enter a valid work email.' }
-  if (!(ROLES as readonly string[]).includes(role)) return { error: 'Pick a role.' }
-  return { values: { name, email, role } }
+  if (!roles.length) return { error: 'Tick at least one role.' }
+  return { values: { name, email, roles } }
 }
 
 async function addRep(formData: FormData) {
@@ -60,7 +60,7 @@ async function updateRep(formData: FormData) {
   const r = readRep(formData)
   if (r.error) back({ error: r.error })
   const active = formData.get('active') === 'on'
-  if (id === me.id && (!active || r.values!.role !== 'manager')) back({ error: 'You cannot remove your own manager access.' })
+  if (id === me.id && (!active || !r.values!.roles.includes('manager'))) back({ error: 'You cannot remove your own manager access.' })
   const { data: before } = await supabase.from('reps').select('email').eq('id', id).single()
   const { error } = await supabase.from('reps').update({ ...r.values!, active }).eq('id', id)
   if (!error && before && before.email.toLowerCase() !== r.values!.email) {
@@ -82,7 +82,8 @@ async function saveSettings(formData: FormData) {
 }
 
 const FIELD: Record<string, string> = {
-  setter_id: 'Setter', closer_id: 'Closer', rep_id: 'Rep', outcome: 'Outcome', cash_collected: 'Cash',
+  setter_id: 'Setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality',
+  must_change_password: 'Must change password', roles: 'Roles', outcome: 'Outcome', cash_collected: 'Cash',
   prospect_name: 'Prospect', report_date: 'Date', sets_booked: 'Sets', calls_on_calendar: 'On calendar',
   calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ',
 }
@@ -101,16 +102,28 @@ function describe(h: Row, names: Map<string, string>) {
     .join('; ')
 }
 
+function RoleBoxes({ selected }: { selected: string[] }) {
+  return (
+    <span className="roles">
+      {ROLES.map((role) => (
+        <label key={role} className="check cap">
+          <input type="checkbox" name="roles" value={role} defaultChecked={selected.includes(role)} /> {role}
+        </label>
+      ))}
+    </span>
+  )
+}
+
 export default async function Admin({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams
   const { supabase, rep: me } = await requireRep('manager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
   const [{ data: reps }, { data: unassigned }, { data: history }] = await Promise.all([
-    supabase.from('reps').select('id, name, email, role, active, must_change_password').order('active', { ascending: false }).order('role').order('name'),
+    supabase.from('reps').select('id, name, email, roles, active, must_change_password').order('active', { ascending: false }).order('name'),
     supabase
       .from('closer_calls')
-      .select('id, report_date, prospect_name, closer_id, setter_id, outcome')
-      .is('setter_id', null)
+      .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome')
+      .or('setter_id.is.null,triager_id.is.null')
       .gte('report_date', addDays(today, -29))
       .order('report_date', { ascending: false })
       .limit(100),
@@ -125,7 +138,8 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
   }
   const loginStatus = (r: Row) =>
     !loginEmails ? '?' : !loginEmails.has(r.email.toLowerCase()) ? 'No login yet' : r.must_change_password ? 'Temporary password' : 'Password set'
-  const setters = (reps ?? []).filter((r: Row) => r.role === 'setter' && r.active)
+  const setters = (reps ?? []).filter((r: Row) => r.roles.includes('setter') && r.active)
+  const triagers = (reps ?? []).filter((r: Row) => r.roles.includes('triager') && r.active)
   const zones = Intl.supportedValuesOf('timeZone')
 
   return (
@@ -146,7 +160,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
               <tr>
                 <th>Name</th>
                 <th>Email</th>
-                <th>Role</th>
+                <th>Roles</th>
                 <th>Active</th>
                 <th></th>
               </tr>
@@ -159,13 +173,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
                       <input type="hidden" name="id" value={r.id} />
                       <input name="name" defaultValue={r.name} required aria-label="Name" />
                       <input name="email" type="email" defaultValue={r.email} required aria-label="Email" />
-                      <select name="role" defaultValue={r.role} aria-label="Role">
-                        {ROLES.map((role) => (
-                          <option key={role} value={role} className="cap">
-                            {role}
-                          </option>
-                        ))}
-                      </select>
+                      <RoleBoxes selected={r.roles} />
                       <label className="check">
                         <input type="checkbox" name="active" defaultChecked={r.active} /> Active
                       </label>
@@ -179,13 +187,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
                   <form action={addRep} className="row-form">
                     <input name="name" placeholder="New rep name" required aria-label="Name" />
                     <input name="email" type="email" placeholder="work@company.com" required aria-label="Email" />
-                    <select name="role" defaultValue="setter" aria-label="Role">
-                      {ROLES.map((role) => (
-                        <option key={role} value={role}>
-                          {role}
-                        </option>
-                      ))}
-                    </select>
+                    <RoleBoxes selected={[]} />
                     <input name="password" type="text" placeholder="Temporary password" minLength={MIN_PASSWORD} required aria-label="Temporary password" autoComplete="off" />
                     <button className="small-btn">Add rep</button>
                   </form>
@@ -236,7 +238,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
           </table>
         </div>
 
-        <h2>Unassigned calls · last 30 days</h2>
+        <h2>Calls missing a setter or triager · last 30 days</h2>
         {unassigned?.length ? (
           <div className="scroll">
             <table>
@@ -247,6 +249,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
                   <th>Closer</th>
                   <th>Outcome</th>
                   <th>Setter responsible</th>
+                  <th>Triager responsible</th>
                 </tr>
               </thead>
               <tbody>
@@ -259,7 +262,10 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
                       <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
                     </td>
                     <td>
-                      <AttributionForm callId={c.id} setterId={null} setters={setters} back="/admin" />
+                      <AttributionForm callId={c.id} personId={c.setter_id} people={setters} back="/admin" />
+                    </td>
+                    <td>
+                      <AttributionForm callId={c.id} field="triager_id" personId={c.triager_id} people={triagers} back="/admin" />
                     </td>
                   </tr>
                 ))}
@@ -267,9 +273,9 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
             </table>
           </div>
         ) : (
-          <p className="muted">No unassigned calls in the last 30 days.</p>
+          <p className="muted">Every call in the last 30 days has a setter and a triager.</p>
         )}
-        <p className="muted small">To correct a call that already has a setter, open the closer from the dashboard.</p>
+        <p className="muted small">Some calls really have no triager; leave those as No triager. To correct a call that already has both, open the closer from the dashboard.</p>
 
         <h2>Team settings</h2>
         <form action={saveSettings} className="card row-form settings">

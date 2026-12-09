@@ -66,7 +66,7 @@ tr.unassigned td { background: #fbfaf4; font-style: italic; }
 tr.inactive { opacity: .6; }
 .inline { display: flex; gap: .35rem; }
 .inline select, .inline input { padding: .35rem .4rem; font-size: .88rem; }
-.row-form { display: grid; grid-template-columns: 1.2fr 1.6fr 1fr 1fr auto; gap: .5rem; align-items: center; }
+.row-form { display: grid; grid-template-columns: 1.1fr 1.5fr 1.6fr auto auto; gap: .5rem; align-items: center; }
 .row-form input, .row-form select { padding: .4rem .5rem; font-size: .9rem; }
 .row-form.settings { grid-template-columns: 1fr 1fr auto; align-items: end; }
 .check { flex-direction: row; align-items: center; gap: .35rem; font-weight: 400; }
@@ -78,3 +78,6 @@ dd { margin: 0; font-weight: 600; font-size: 1.05rem; }
   .row-form, .row-form.settings { grid-template-columns: 1fr 1fr; }
   .nav .who span { display: none; }
 }
+.roles { display: flex; flex-wrap: wrap; gap: .2rem .7rem; }
+.roles .check { font-size: .85rem; }
+th.group { text-align: center; border-left: 1px solid var(--line); }

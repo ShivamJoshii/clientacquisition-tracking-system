@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { getSession, HOME } from '@/lib/auth'
+import { getSession, home } from '@/lib/auth'
 import { MIN_PASSWORD } from '@/lib/supabase/admin'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
@@ -15,7 +15,7 @@ async function changePassword(formData: FormData) {
   const { error } = await supabase.auth.updateUser({ password })
   if (error) redirect(`/account/password?error=${encodeURIComponent(error.message)}`)
   await supabase.rpc('mark_password_changed')
-  redirect(HOME[rep.role])
+  redirect(home(rep))
 }
 
 const ERRORS: Record<string, string> = {

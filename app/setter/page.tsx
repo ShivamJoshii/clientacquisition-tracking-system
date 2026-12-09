@@ -40,7 +40,7 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <Nav rep={rep} />
+      <Nav rep={rep} active="/setter" />
       <main className="narrow">
         <h1>Setter EOD</h1>
         <p className="muted">

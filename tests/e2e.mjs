@@ -71,11 +71,11 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   for (const [name, email, role] of [
     ['Sam Setter', 'sam@example.com', 'setter'], ['Sid Setter', 'sid@example.com', 'setter'],
     ['Cara Closer', 'cara@example.com', 'closer'], ['Cole Closer', 'cole@example.com', 'closer'],
-    ['Tia Triager', 'tia@example.com', 'triager'],
+    ['Tia Triager', 'tia@example.com', 'triager,setter'],  // two roles
   ]) {
     const f = page.locator('form:has(button:has-text("Add rep"))')
     await f.locator('input[name=name]').fill(name); await f.locator('input[name=email]').fill(email)
-    await f.locator('select[name=role]').selectOption(role); await f.locator('input[name=password]').fill(TEMP)
+    for (const r of role.split(',')) await f.locator(`input[name=roles][value=${r}]`).check(); await f.locator('input[name=password]').fill(TEMP)
     await Promise.all([page.waitForNavigation(), f.locator('button').click()])
     ok((await page.locator('.flash.ok').textContent()).includes(`Added ${name}`), `Manager added ${name} with a login`)
   }
@@ -100,17 +100,19 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('cara@example.com', true)
   ok(page.url().includes('/calls'), 'Closer lands on My calls')
-  const add = async (name, setter, outcome, cash) => {
+  const add = async (name, setter, outcome, cash, triager, quality) => {
     await page.fill('input[name=prospect_name]', name)
     await page.selectOption('select[name=setter_id]', { label: setter })
+    if (triager) await page.selectOption('select[name=triager_id]', { label: triager })
     await page.selectOption('select[name=outcome]', outcome)
+    if (quality) await page.selectOption('select[name=quality]', String(quality))
     if (cash) await page.fill('input[name=cash_collected]', cash)
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save call")')])
   }
-  await add('Pat Prospect', 'Sam Setter', 'closed_won', '5000')
-  await add('Ned Noshow', 'Sam Setter', 'no_show')
-  await add('Dee Dq', 'Sid Setter', 'disqualified')
-  await add('Una Assigned', 'Unknown / Unassigned', 'pitched_not_closed')
+  await add('Pat Prospect', 'Sam Setter', 'closed_won', '5000', 'Tia Triager', 5)
+  await add('Ned Noshow', 'Sam Setter', 'no_show', null, 'Tia Triager')
+  await add('Dee Dq', 'Sid Setter', 'disqualified', null, null, 1)
+  await add('Una Assigned', 'Unknown / Unassigned', 'pitched_not_closed', null, null, 3)
   ok((await page.locator('.calls li').count()) === 4, 'Closer sees 4 calls logged today')
   await shot(page, '02-closer-my-calls')
   // edit cash on the close
@@ -131,7 +133,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 // Triager
 {
   const page = await login('tia@example.com', true)
-  ok(page.url().includes('/triager'), 'Triager lands on Triager EOD')
+  ok(page.url().includes('/setter'), 'Person with setter + triager roles lands on their first form')
+  ok(await page.locator('.nav a:text("Triager EOD")').count() === 1 && await page.locator('.nav a:text("Setter EOD")').count() === 1, 'Nav shows both of their forms')
+  await page.click('.nav a:text("Triager EOD")'); await page.waitForURL(/\/triager/)
   for (const [n, v] of [['calls_on_calendar', '20'], ['calls_held', '14'], ['pushed_to_closer', '6'], ['dq', '5']]) await page.fill(`input[name=${n}]`, v)
   await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   await shot(page, '04-triager-eod')
@@ -152,7 +156,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 
   await page.goto(`${BASE}/dashboard?range=today&tab=setters`)
   const cell = async (row, col) => {
-    const headers = await page.locator('thead th').allTextContents()
+    const headers = await page.locator('thead tr:last-child th').allTextContents()
     return (await page.locator(`tbody tr:has(td:first-child:has-text("${row}")) td`).nth(headers.indexOf(col)).textContent()).trim()
   }
   ok(await cell('Sam Setter', 'Dials') === '300' && await cell('Sam Setter', 'Sets') === '5', 'Setters tab: Sam 300 dials / 5 sets')
@@ -164,15 +168,24 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.goto(`${BASE}/dashboard?range=today&tab=closers`); await shot(page, '12-dashboard-closers')
   ok(await cell('Cara Closer', 'Pitch-to-close') === '50.0%', 'Closers tab: pitch-to-close 50%')
   await page.goto(`${BASE}/dashboard?range=today&tab=triagers`); await shot(page, '13-dashboard-triagers')
-  ok(await cell('Tia Triager', 'No-shows') === '6' && await cell('Tia Triager', 'Show rate') === '70.0%', 'Triagers tab: 6 no-shows, 70% show rate')
+  ok(await cell('Tia Triager', 'Held') === '14' && await cell('Tia Triager', 'Show rate') === '70.0%', 'Triagers tab: 14 held, 70% show rate')
+  ok(await cell('Tia Triager', 'Calls') === '2' && await cell('Tia Triager', 'Closes') === '1', 'Triagers tab: 2 prospects sent to closers, 1 closed')
+  ok(await cell('Tia Triager', 'Avg quality') === '5.0 (1)', 'Triagers tab: average prospect quality 5.0 from 1 rating')
+  await page.goto(`${BASE}/dashboard?range=today&tab=setters`)
+  ok(await cell('Sid Setter', 'Avg quality') === '1.0 (1)' && await cell('Sid Setter', 'Low quality') === '100.0%', 'Setters tab: Sid quality 1.0, 100% low quality')
+  await page.goto(`${BASE}/dashboard?range=today`)
+  ok(await page.locator('tr:has-text("Tia Triager")').count() === 2, 'Person with two reporting roles has a line per role on Submitted / Missing')
 
   await page.goto(`${BASE}/dashboard?range=week&tab=setters`); ok(await cell('Sam Setter', 'Dials') === '300', 'This Week filter works')
 
   // Admin: fix attribution on the unassigned call, then set cut-off to midnight to see Missing
   await page.goto(`${BASE}/admin`)
-  await page.locator('tr:has-text("Una Assigned") select').selectOption({ label: 'Sid Setter' })
-  await page.locator('tr:has-text("Una Assigned") button').click(); await page.waitForURL(/ok=/)
-  ok(await page.locator('text=No unassigned calls').count() === 1, 'Manager corrected setter attribution')
+  await page.locator('tr:has-text("Una Assigned") select[aria-label="Setter responsible"]').selectOption({ label: 'Sid Setter' })
+  await Promise.all([page.waitForNavigation(), page.locator('tr:has-text("Una Assigned") form:has(select[aria-label="Setter responsible"]) button').click()])
+  ok((await page.locator('.flash.ok').textContent()).includes('Setter attribution updated'), 'Manager corrected setter attribution')
+  await page.locator('tr:has-text("Una Assigned") select[aria-label="Triager responsible"]').selectOption({ label: 'Tia Triager' })
+  await Promise.all([page.waitForNavigation(), page.locator('tr:has-text("Una Assigned") form:has(select[aria-label="Triager responsible"]) button').click()])
+  ok((await page.locator('.flash.ok').textContent()).includes('Triager attribution updated'), 'Manager corrected triager attribution')
   ok(await page.locator('td:has-text("Setter: Unassigned → Sid Setter")').count() === 1, 'Edit history shows the correction')
   await page.fill('input[name=cutoff_time]', '00:00'); await page.click('button:has-text("Save settings")'); await page.waitForURL(/ok=/)
   await shot(page, '20-admin')

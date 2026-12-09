@@ -12,15 +12,17 @@ function withMsg(path: string, key: 'ok' | 'error', msg: string) {
   return url.pathname + url.search
 }
 
-// Manager-only: corrects the setter on an existing call (edits the row, never duplicates it).
-export async function reassignSetter(formData: FormData) {
+// Manager-only: corrects the setter or triager on an existing call (edits the row, never duplicates it).
+export async function reassign(formData: FormData) {
   const { supabase } = await requireRep('manager')
   const back = safeBack(String(formData.get('back') ?? '/dashboard'))
   const id = String(formData.get('call_id'))
-  const setter = String(formData.get('setter_id') ?? '')
+  const field = formData.get('field') === 'triager_id' ? 'triager_id' : 'setter_id'
+  const person = String(formData.get('person_id') ?? '')
   const { error } = await supabase
     .from('closer_calls')
-    .update({ setter_id: setter === '' ? null : setter })
+    .update({ [field]: person === '' ? null : person })
     .eq('id', id)
-  redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : 'Setter attribution updated.'))
+  const label = field === 'triager_id' ? 'Triager' : 'Setter'
+  redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : `${label} attribution updated.`))
 }

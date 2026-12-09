@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation'
 import { getSettings, getToday, requireRep } from '@/lib/auth'
 import { dateField, q } from '@/lib/form'
 import { isDate, prettyDate } from '@/lib/dates'
-import { readCall, readSetter } from '@/lib/calls'
+import { readCall, readSetter, readTriager } from '@/lib/calls'
 import { outcomeLabel } from '@/lib/outcomes'
 import { money, time } from '@/lib/format'
 import Nav from '@/components/Nav'
@@ -23,6 +23,7 @@ async function addCall(formData: FormData) {
     closer_id: rep.id,
     report_date: date,
     setter_id: readSetter(formData),
+    triager_id: readTriager(formData),
     ...parsed.values,
   })
   redirect(`/calls?${q(error ? { date, error: error.message } : { date, ok: 'Call saved.' })}`)
@@ -45,21 +46,23 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
   const [today, settings] = await Promise.all([getToday(), getSettings()])
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
 
-  const [{ data: calls }, { data: eod }, { data: setters }] = await Promise.all([
+  const [{ data: calls }, { data: eod }, { data: setters }, { data: triagers }] = await Promise.all([
     supabase
       .from('closer_calls')
-      .select('id, prospect_name, setter_id, outcome, cash_collected, notes, submitted_at')
+      .select('id, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, notes, submitted_at')
       .eq('closer_id', rep.id)
       .eq('report_date', date)
       .order('submitted_at'),
     supabase.from('closer_eod').select('confirmed_at').eq('closer_id', rep.id).eq('report_date', date).maybeSingle(),
-    supabase.from('reps').select('id, name').eq('role', 'setter').eq('active', true).order('name'),
+    supabase.from('reps').select('id, name').contains('roles', ['setter']).eq('active', true).order('name'),
+    supabase.from('reps').select('id, name').contains('roles', ['triager']).eq('active', true).order('name'),
   ])
   const setterName = (id: string | null) => setters?.find((s) => s.id === id)?.name ?? 'Unassigned'
+  const triagerName = (id: string | null) => triagers?.find((s) => s.id === id)?.name
 
   return (
     <>
-      <Nav rep={rep} />
+      <Nav rep={rep} active="/calls" />
       <main className="narrow">
         <h1>My calls</h1>
         <Flash ok={sp.ok} error={sp.error} />
@@ -78,6 +81,8 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
                     <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
                     <span className="small muted">
                       Setter: {setterName(c.setter_id)}
+                      {c.triager_id && ` · Triager: ${triagerName(c.triager_id)}`}
+                      {c.quality && ` · Quality ${c.quality}/5`}
                       {c.outcome === 'closed_won' && ` · ${money(c.cash_collected)}`} · {time(c.submitted_at, settings.time_zone)}
                     </span>
                   </Link>
@@ -101,7 +106,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
         </div>
 
         <h2>Add a call</h2>
-        <CallForm action={addCall} setters={setters ?? []} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
+        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
       </main>
     </>
   )

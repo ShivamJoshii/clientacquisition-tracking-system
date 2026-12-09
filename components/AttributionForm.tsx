@@ -1,25 +1,29 @@
-import { reassignSetter } from '@/lib/actions'
+import { reassign } from '@/lib/actions'
 
 export default function AttributionForm({
   callId,
-  setterId,
-  setters,
+  field = 'setter_id',
+  personId,
+  people,
   back,
 }: {
   callId: string
-  setterId: string | null
-  setters: { id: string; name: string }[]
+  field?: 'setter_id' | 'triager_id'
+  personId: string | null
+  people: { id: string; name: string }[]
   back: string
 }) {
+  const label = field === 'triager_id' ? 'Triager responsible' : 'Setter responsible'
   return (
-    <form action={reassignSetter} className="inline">
+    <form action={reassign} className="inline">
       <input type="hidden" name="call_id" value={callId} />
+      <input type="hidden" name="field" value={field} />
       <input type="hidden" name="back" value={back} />
-      <select name="setter_id" defaultValue={setterId ?? ''} aria-label="Setter responsible">
-        <option value="">Unassigned</option>
-        {setters.map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.name}
+      <select name="person_id" defaultValue={personId ?? ''} aria-label={label}>
+        <option value="">{field === 'triager_id' ? 'No triager' : 'Unassigned'}</option>
+        {people.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
           </option>
         ))}
       </select>

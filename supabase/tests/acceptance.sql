@@ -30,13 +30,13 @@ create function public.login(email text) returns void language sql as $$
 grant execute on function public.login(text) to authenticated;
 
 -- Rep list
-insert into reps (name, email, role) values
-  ('Maya Manager', 'maya@example.com', 'manager'),
-  ('Sam Setter',   'sam@example.com',  'setter'),
-  ('Sid Setter',   'sid@example.com',  'setter'),
-  ('Cara Closer',  'cara@example.com', 'closer'),
-  ('Cole Closer',  'cole@example.com', 'closer'),
-  ('Tia Triager',  'tia@example.com',  'triager');
+insert into reps (name, email, roles) values
+  ('Maya Manager', 'maya@example.com', '{manager}'),
+  ('Sam Setter',   'sam@example.com',  '{setter}'),
+  ('Sid Setter',   'sid@example.com',  '{setter}'),
+  ('Cara Closer',  'cara@example.com', '{closer}'),
+  ('Cole Closer',  'cole@example.com', '{closer}'),
+  ('Tia Triager',  'tia@example.com',  '{triager,setter}');  -- two roles
 
 -- Sign-ups: only emails on the rep list can create a login.
 insert into auth.users (email) values ('sam@example.com');
@@ -69,7 +69,7 @@ select expect_error('Setter cannot file a setter EOD for someone else',
 select expect_error('Setter cannot log closer calls',
   $$insert into closer_calls (closer_id, report_date, prospect_name) values (current_rep_id(), team_today(), 'X')$$);
 select expect_error('Setter cannot add reps',
-  $$insert into reps (name, email, role) values ('Eve', 'eve@example.com', 'manager')$$);
+  $$insert into reps (name, email, roles) values ('Eve', 'eve@example.com', '{manager}')$$);
 select expect_error('Setter cannot file for a future date',
   $$update setter_eod set report_date = team_today() + 1$$);
 reset role;
@@ -77,18 +77,24 @@ reset role;
 -- Test 2: closer logs three calls. Closed Won + No-Show for setter A (Sam), Disqualified for setter B (Sid).
 select login('cara@example.com');
 set role authenticated;
-insert into closer_calls (closer_id, report_date, prospect_name, setter_id, outcome, cash_collected)
-select current_rep_id(), team_today(), v.p, (select id from reps where email = v.s), v.o, v.c
+insert into closer_calls (closer_id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, quality)
+select current_rep_id(), team_today(), v.p, (select id from reps where email = v.s),
+  (select id from reps where email = v.t), v.o, v.c, v.q
 from (values
-  ('Pat Prospect', 'sam@example.com', 'closed_won', 5000.00),
-  ('Ned Noshow',   'sam@example.com', 'no_show',    999.00),  -- cash ignored: not a close
-  ('Dee Dq',       'sid@example.com', 'disqualified', null)
-) v(p, s, o, c);
+  ('Pat Prospect', 'sam@example.com', 'tia@example.com', 'closed_won', 5000.00, 5),
+  ('Ned Noshow',   'sam@example.com', 'tia@example.com', 'no_show',    999.00, 3),  -- cash and rating ignored: no call happened
+  ('Dee Dq',       'sid@example.com', null,              'disqualified', null, 1)
+) v(p, s, t, o, c, q);
+select expect_error('A call that happened needs a quality rating',
+  $$insert into closer_calls (closer_id, report_date, prospect_name, outcome) values (current_rep_id(), team_today(), 'No Rating', 'pitched_not_closed')$$);
+select expect_error('Triager responsible must be a triager',
+  $$insert into closer_calls (closer_id, report_date, prospect_name, triager_id) select current_rep_id(), team_today(), 'X', id from reps where email = 'sam@example.com'$$);
+select assert_eq('Rating is dropped on a no-show', (select quality from closer_calls where prospect_name = 'Ned Noshow'), null::smallint);
 
 -- Test 7: a call with no setter (Unassigned), and a pending call with no outcome yet.
-insert into closer_calls (closer_id, report_date, prospect_name, setter_id, outcome)
-  values (current_rep_id(), team_today(), 'Una Assigned', null, 'pitched_not_closed'),
-         (current_rep_id(), team_today(), 'Pen Ding', (select id from reps where email = 'sam@example.com'), null);
+insert into closer_calls (closer_id, report_date, prospect_name, setter_id, outcome, quality)
+  values (current_rep_id(), team_today(), 'Una Assigned', null, 'pitched_not_closed', 3),
+         (current_rep_id(), team_today(), 'Pen Ding', (select id from reps where email = 'sam@example.com'), null, null);
 
 select assert_eq('Cash is dropped on a call that did not close',
   (select cash_collected from closer_calls where prospect_name = 'Ned Noshow'), null::numeric);
@@ -97,6 +103,8 @@ select assert_eq('Closer sees only their own calls', (select count(*) from close
 -- Closers cannot change setter attribution; only managers can.
 select expect_error('Closer cannot change setter attribution',
   $$update closer_calls set setter_id = (select id from reps where email = 'sid@example.com') where prospect_name = 'Una Assigned'$$);
+select expect_error('Closer cannot change triager attribution',
+  $$update closer_calls set triager_id = null where prospect_name = 'Pat Prospect'$$);
 reset role;
 
 -- Test 6: a closer with no calls confirms EOD.
@@ -177,16 +185,16 @@ select assert_eq('Pitch-to-close rate = 1 / 2',
   (select pitch_to_close_rate from dash_closers(team_today(), team_today()) where closer_name = 'Cara Closer'), 0.5000::numeric);
 
 -- Test 10 result
-select assert_eq('Test 10: triager calls on calendar', (select calls_on_calendar from dash_triagers(team_today(), team_today())), 20::bigint);
-select assert_eq('Test 10: triager calls held', (select calls_held from dash_triagers(team_today(), team_today())), 14::bigint);
-select assert_eq('Test 10: triager pushed', (select pushed_to_closer from dash_triagers(team_today(), team_today())), 6::bigint);
-select assert_eq('Test 10: triager DQ', (select dqs from dash_triagers(team_today(), team_today())), 5::bigint);
-select assert_eq('Test 10: triager no-shows = 20 - 14', (select no_shows from dash_triagers(team_today(), team_today())), 6::bigint);
-select assert_eq('Triage show rate = 14 / 20', (select show_rate from dash_triagers(team_today(), team_today())), 0.7000::numeric);
+select assert_eq('Test 10: triager calls on calendar', (select calls_on_calendar from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 20::bigint);
+select assert_eq('Test 10: triager calls held', (select calls_held from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 14::bigint);
+select assert_eq('Test 10: triager pushed', (select pushed_to_closer from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 6::bigint);
+select assert_eq('Test 10: triager DQ', (select dqs from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 5::bigint);
+select assert_eq('Test 10: triager no-shows = 20 - 14', (select no_shows from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 6::bigint);
+select assert_eq('Triage show rate = 14 / 20', (select show_rate from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 0.7000::numeric);
 
 -- Test 4: editing an entry changes numbers without duplicating or double-counting cash.
 update closer_calls set cash_collected = 6000 where prospect_name = 'Pat Prospect';
-update closer_calls set outcome = 'closed_won', cash_collected = 2500 where prospect_name = 'Ned Noshow';
+update closer_calls set outcome = 'closed_won', cash_collected = 2500, quality = 4 where prospect_name = 'Ned Noshow';
 select assert_eq('Test 4: edits do not duplicate calls', (select calls_logged from dash_overview(team_today(), team_today())), 5::bigint);
 select assert_eq('Test 4: cash after edits = 6000 + 2500, not double-counted',
   (select cash from dash_overview(team_today(), team_today())), 8500.00::numeric);
@@ -231,9 +239,42 @@ select assert_eq('Test 6: closer with no calls who confirmed EOD shows Submitted
 select assert_eq('Setter who reported shows Submitted',
   (select status from submission_status(team_today()) where rep_name = 'Sam Setter'), 'Submitted');
 select assert_eq('Triager who reported shows Submitted',
-  (select status from submission_status(team_today()) where rep_name = 'Tia Triager'), 'Submitted');
+  (select status from submission_status(team_today()) where rep_name = 'Tia Triager' and role = 'triager'), 'Submitted');
+select assert_eq('Same person, other role not yet reported: shows Missing for that role',
+  (select status from submission_status(team_today()) where rep_name = 'Tia Triager' and role = 'setter'), 'Missing');
 select assert_eq('Managers are not on the Submitted / Missing list',
   (select count(*) from submission_status(team_today()) where role = 'manager'), 0::bigint);
+reset role;
+
+
+-- Multiple roles and quality tracking
+select login('tia@example.com');
+set role authenticated;
+insert into setter_eod (rep_id, report_date, dials, sets_booked) values (current_rep_id(), team_today(), 40, 2);
+select assert_eq('A triager who is also a setter can file a setter EOD', (select count(*) from setter_eod), 1::bigint);
+select expect_error('A triager who is not a closer cannot log closer calls',
+  $$insert into closer_calls (closer_id, report_date, prospect_name) values (current_rep_id(), team_today(), 'X')$$);
+with u as (update reps set roles = '{triager,setter,manager}' where id = current_rep_id() returning 1)
+select assert_eq('A rep cannot give themselves another role', (select count(*) from u), 0::bigint);
+reset role;
+select login('maya@example.com');
+set role authenticated;
+select assert_eq('Someone with two reporting roles appears once per role on Submitted / Missing',
+  (select count(*) from submission_status(team_today()) where rep_name = 'Tia Triager'), 2::bigint);
+select assert_eq('Triager quality: calls sent to closers', (select closer_calls from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 2::bigint);
+select assert_eq('Triager quality: closes from their prospects', (select closer_closes from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 1::bigint);
+select assert_eq('Triager quality: no-shows from their prospects', (select closer_no_shows from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 1::bigint);
+select assert_eq('Triager quality: average rating (only rated calls)', (select avg_quality from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 5.00::numeric);
+select assert_eq('Calls with no triager are shown on their own row', (select closer_calls from dash_triagers(team_today(), team_today()) where triager_id is null), 3::bigint);
+select assert_eq('Setter quality: Sid average rating (1 and 3)', (select avg_quality from dash_setters(team_today(), team_today()) where setter_name = 'Sid Setter'), 2.00::numeric);
+select assert_eq('Setter quality: Sid low-quality rate (1 of 2 rated <= 2)', (select low_quality_rate from dash_setters(team_today(), team_today()) where setter_name = 'Sid Setter'), 0.5000::numeric);
+update closer_calls set triager_id = (select id from reps where email = 'tia@example.com') where prospect_name = 'Dee Dq';
+select assert_eq('Manager can correct triager attribution', (select closer_calls from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 3::bigint);
+update reps set roles = '{closer}' where email = 'cara@example.com';
+update reps set roles = '{closer,setter}' where email = 'cara@example.com';
+select assert_eq('Manager can give someone several roles', (select roles from reps where email = 'cara@example.com'), '{closer,setter}'::text[]);
+select expect_error('Manager cannot remove their own manager role', $$update reps set roles = '{closer}' where email = 'maya@example.com'$$);
+select expect_error('Roles must be from the list', $$update reps set roles = '{boss}' where email = 'cara@example.com'$$);
 reset role;
 
 -- Anonymous visitors see nothing.

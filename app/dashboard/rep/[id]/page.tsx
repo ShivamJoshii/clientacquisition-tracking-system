@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getSettings, getToday, requireRep } from '@/lib/auth'
 import { addDays, prettyDate, resolveRange } from '@/lib/dates'
-import { money, num, pct, ratio, time } from '@/lib/format'
+import { money, num, pct, quality, ratio, time } from '@/lib/format'
 import { outcomeLabel } from '@/lib/outcomes'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
@@ -10,10 +10,12 @@ import RangeFilter from '@/components/RangeFilter'
 import AttributionForm from '@/components/AttributionForm'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+type Person = { id: string; name: string }
 const UUID = /^[0-9a-f-]{36}$/i
 
-const SUMMARY: Record<string, { fn: string; idKey: string; stats: [string, (r: Row) => string][] }> = {
+const SUMMARY: Record<string, { title: string; fn: string; idKey: string; stats: [string, (r: Row) => string][] }> = {
   setter: {
+    title: 'As setter',
     fn: 'dash_setters',
     idKey: 'setter_id',
     stats: [
@@ -24,9 +26,12 @@ const SUMMARY: Record<string, { fn: string; idKey: string; stats: [string, (r: R
       ['DQ rate', (r) => pct(r.dq_rate)],
       ['Closes', (r) => num(r.closes)],
       ['Cash', (r) => money(r.cash)],
+      ['Avg quality', (r) => quality(r.avg_quality, r.rated_calls)],
+      ['Low quality', (r) => pct(r.low_quality_rate)],
     ],
   },
   unassigned: {
+    title: 'Calls with no setter',
     fn: 'dash_setters',
     idKey: 'setter_id',
     stats: [
@@ -38,6 +43,7 @@ const SUMMARY: Record<string, { fn: string; idKey: string; stats: [string, (r: R
     ],
   },
   closer: {
+    title: 'As closer',
     fn: 'dash_closers',
     idKey: 'closer_id',
     stats: [
@@ -50,16 +56,65 @@ const SUMMARY: Record<string, { fn: string; idKey: string; stats: [string, (r: R
     ],
   },
   triager: {
+    title: 'As triager',
     fn: 'dash_triagers',
     idKey: 'triager_id',
     stats: [
       ['On calendar', (r) => num(r.calls_on_calendar)],
-      ['Held', (r) => num(r.calls_held)],
       ['Show rate', (r) => pct(r.show_rate)],
       ['Push rate', (r) => pct(r.push_rate)],
-      ['DQ rate', (r) => pct(r.dq_rate)],
+      ['Sent to closers', (r) => num(r.closer_calls)],
+      ['Closes', (r) => num(r.closer_closes)],
+      ['Avg quality', (r) => quality(r.avg_quality, r.rated_calls)],
+      ['Low quality', (r) => pct(r.low_quality_rate)],
     ],
   },
+}
+
+function CallsTable({ calls, names, setters, triagers, back }: {
+  calls: Row[] | null; names: Map<string, string>; setters: Person[]; triagers: Person[]; back: string
+}) {
+  if (!calls?.length) return <p className="muted">No calls in this range.</p>
+  return (
+    <div className="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Prospect</th>
+            <th>Closer</th>
+            <th>Outcome</th>
+            <th>Quality</th>
+            <th>Cash</th>
+            <th>Setter</th>
+            <th>Triager</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {calls.map((c) => (
+            <tr key={c.id}>
+              <td className="nowrap">{prettyDate(c.report_date)}</td>
+              <td>{c.prospect_name}</td>
+              <td>{names.get(c.closer_id)}</td>
+              <td>
+                <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
+              </td>
+              <td>{c.quality ? `${c.quality}/5` : ''}</td>
+              <td>{c.outcome === 'closed_won' ? money(c.cash_collected) : ''}</td>
+              <td>
+                <AttributionForm callId={c.id} personId={c.setter_id} people={setters} back={back} />
+              </td>
+              <td>
+                <AttributionForm callId={c.id} field="triager_id" personId={c.triager_id} people={triagers} back={back} />
+              </td>
+              <td className="small">{c.notes}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 export default async function RepDetail({
@@ -77,69 +132,72 @@ export default async function RepDetail({
   const isUnassigned = id === 'unassigned'
   if (!isUnassigned && !UUID.test(id)) notFound()
   const { data: person } = isUnassigned
-    ? { data: { id: null, name: 'Unassigned calls', role: 'unassigned', active: true } }
-    : await supabase.from('reps').select('id, name, role, active').eq('id', id).maybeSingle()
-  if (!person || person.role === 'manager') notFound()
+    ? { data: { id: null, name: 'Unassigned calls', roles: ['unassigned'], active: true } }
+    : await supabase.from('reps').select('id, name, roles, active').eq('id', id).maybeSingle()
+  if (!person) notFound()
+  const roles = (person.roles as string[]).filter((r) => r in SUMMARY)
+  if (!roles.length) notFound()
 
-  const summary = SUMMARY[person.role]
-  const pick = (rows: Row[] | null) => (rows ?? []).find((r) => r[summary.idKey] === person.id)
-  const [{ data: d7 }, { data: d30 }, { data: setters }] = await Promise.all([
-    supabase.rpc(summary.fn, { p_from: addDays(today, -6), p_to: today }),
-    supabase.rpc(summary.fn, { p_from: addDays(today, -29), p_to: today }),
-    supabase.from('reps').select('id, name').eq('role', 'setter').order('name'),
-  ])
-  const windows = [
-    { label: 'Last 7 days', row: pick(d7) },
-    { label: 'Last 30 days', row: pick(d30) },
-  ]
+  const { data: everyone } = await supabase.from('reps').select('id, name, roles').order('name')
+  const names = new Map((everyone ?? []).map((r: Row) => [r.id, r.name]))
+  const setters = (everyone ?? []).filter((r: Row) => r.roles.includes('setter'))
+  const triagers = (everyone ?? []).filter((r: Row) => r.roles.includes('triager'))
+
+  // 7-day and 30-day views for each of the person's roles
+  const windows = await Promise.all(
+    roles.map(async (role) => {
+      const s = SUMMARY[role]
+      const [{ data: d7 }, { data: d30 }] = await Promise.all([
+        supabase.rpc(s.fn, { p_from: addDays(today, -6), p_to: today }),
+        supabase.rpc(s.fn, { p_from: addDays(today, -29), p_to: today }),
+      ])
+      const pick = (rows: Row[] | null) => (rows ?? []).find((r) => r[s.idKey] === person.id)
+      return { role, s, rows: [{ label: 'Last 7 days', row: pick(d7) }, { label: 'Last 30 days', row: pick(d30) }] }
+    }),
+  )
 
   const rangeParams: Record<string, string> =
     range.key === 'custom' ? { range: 'custom', from: range.from, to: range.to } : { range: range.key }
   const back = `/dashboard/rep/${id}?${new URLSearchParams(rangeParams)}`
-  const nameOf = (rid: string | null, list: Row[] | null) => list?.find((r) => r.id === rid)?.name ?? 'Unassigned'
 
-  // Entries in the chosen range
-  let entries: React.ReactNode = null
-  if (person.role === 'setter' || person.role === 'unassigned' || person.role === 'closer') {
-    let callsQ = supabase
+  const callsWhere = async (col: 'closer_id' | 'setter_id' | 'triager_id', value: string | null) => {
+    let query = supabase
       .from('closer_calls')
-      .select('id, report_date, prospect_name, closer_id, setter_id, outcome, cash_collected, notes, updated_at, submitted_at')
+      .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome, cash_collected, quality, notes, submitted_at')
       .gte('report_date', range.from)
       .lte('report_date', range.to)
       .order('report_date', { ascending: false })
       .order('submitted_at', { ascending: false })
-    callsQ =
-      person.role === 'closer'
-        ? callsQ.eq('closer_id', person.id)
-        : person.id
-          ? callsQ.eq('setter_id', person.id)
-          : callsQ.is('setter_id', null)
-    const [{ data: calls }, { data: closers }, { data: eods }] = await Promise.all([
-      callsQ,
-      supabase.from('reps').select('id, name').eq('role', 'closer'),
-      person.role === 'setter'
-        ? supabase
-            .from('setter_eod')
-            .select('report_date, dials, sets_booked, updated_at')
-            .eq('rep_id', person.id)
-            .gte('report_date', range.from)
-            .lte('report_date', range.to)
-            .order('report_date', { ascending: false })
-        : person.role === 'closer'
-          ? supabase
-              .from('closer_eod')
-              .select('report_date, confirmed_at')
-              .eq('closer_id', person.id)
-              .gte('report_date', range.from)
-              .lte('report_date', range.to)
-              .order('report_date', { ascending: false })
-          : Promise.resolve({ data: null }),
-    ])
-    entries = (
-      <>
-        {person.role === 'setter' && (
-          <>
-            <h2>Setter EODs</h2>
+    query = value ? query.eq(col, value) : query.is(col, null)
+    return (await query).data
+  }
+  const eodsFor = async (table: string, col: string, select: string) =>
+    (
+      await supabase
+        .from(table)
+        .select(select)
+        .eq(col, person.id)
+        .gte('report_date', range.from)
+        .lte('report_date', range.to)
+        .order('report_date', { ascending: false })
+    ).data as Row[] | null
+
+  const sections: React.ReactNode[] = []
+  for (const role of roles) {
+    if (role === 'unassigned') {
+      sections.push(
+        <section key={role}>
+          <h2>Calls with no setter</h2>
+          <CallsTable calls={await callsWhere('setter_id', null)} names={names} setters={setters} triagers={triagers} back={back} />
+        </section>,
+      )
+    }
+    if (role === 'setter') {
+      const eods = await eodsFor('setter_eod', 'rep_id', 'report_date, dials, sets_booked, updated_at')
+      sections.push(
+        <section key={role}>
+          <h2>Setter EODs</h2>
+          {eods?.length ? (
             <table>
               <thead>
                 <tr>
@@ -150,7 +208,7 @@ export default async function RepDetail({
                 </tr>
               </thead>
               <tbody>
-                {(eods ?? []).map((e: Row) => (
+                {eods.map((e) => (
                   <tr key={e.report_date}>
                     <td>{prettyDate(e.report_date)}</td>
                     <td>{num(e.dials)}</td>
@@ -160,99 +218,65 @@ export default async function RepDetail({
                 ))}
               </tbody>
             </table>
-            {!eods?.length && <p className="muted">No setter EODs in this range.</p>}
-          </>
-        )}
-        {person.role === 'closer' && (
+          ) : (
+            <p className="muted">No setter EODs in this range.</p>
+          )}
+          <h2>Calls closers attributed to {person.name} as setter</h2>
+          <CallsTable calls={await callsWhere('setter_id', person.id)} names={names} setters={setters} triagers={triagers} back={back} />
+        </section>,
+      )
+    }
+    if (role === 'triager') {
+      const eods = await eodsFor('triager_eod', 'rep_id', 'report_date, calls_on_calendar, calls_held, pushed_to_closer, dq')
+      sections.push(
+        <section key={role}>
+          <h2>Triager EODs</h2>
+          {eods?.length ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>On calendar</th>
+                  <th>Held</th>
+                  <th>No-shows</th>
+                  <th>Pushed</th>
+                  <th>DQ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {eods.map((e) => (
+                  <tr key={e.report_date}>
+                    <td>{prettyDate(e.report_date)}</td>
+                    <td>{num(e.calls_on_calendar)}</td>
+                    <td>{num(e.calls_held)}</td>
+                    <td>{num(e.calls_on_calendar - e.calls_held)}</td>
+                    <td>{num(e.pushed_to_closer)}</td>
+                    <td>{num(e.dq)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="muted">No triager EODs in this range.</p>
+          )}
+          <h2>Prospects {person.name} sent to closers</h2>
+          <CallsTable calls={await callsWhere('triager_id', person.id)} names={names} setters={setters} triagers={triagers} back={back} />
+        </section>,
+      )
+    }
+    if (role === 'closer') {
+      const eods = await eodsFor('closer_eod', 'closer_id', 'report_date')
+      sections.push(
+        <section key={role}>
+          <h2>Calls {person.name} logged as closer</h2>
           <p className="muted">
             EOD confirmed on {eods?.length ?? 0} day(s) in this range
-            {eods?.length ? `: ${eods.map((e: Row) => prettyDate(e.report_date)).join(', ')}` : ''}.
+            {eods?.length ? `: ${eods.map((e) => prettyDate(e.report_date)).join(', ')}` : ''}.
           </p>
-        )}
-        <h2>{person.role === 'closer' ? 'Calls' : 'Calls attributed by closers'}</h2>
-        <div className="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Prospect</th>
-                <th>{person.role === 'closer' ? 'Setter (manager can correct)' : 'Closer'}</th>
-                <th>Outcome</th>
-                <th>Cash</th>
-                <th>Notes</th>
-                {person.role !== 'closer' && <th>Correct setter</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {(calls ?? []).map((c: Row) => (
-                <tr key={c.id}>
-                  <td>{prettyDate(c.report_date)}</td>
-                  <td>{c.prospect_name}</td>
-                  <td>
-                    {person.role === 'closer' ? (
-                      <AttributionForm callId={c.id} setterId={c.setter_id} setters={setters ?? []} back={back} />
-                    ) : (
-                      nameOf(c.closer_id, closers)
-                    )}
-                  </td>
-                  <td>
-                    <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
-                  </td>
-                  <td>{c.outcome === 'closed_won' ? money(c.cash_collected) : ''}</td>
-                  <td className="small">{c.notes}</td>
-                  {person.role !== 'closer' && (
-                    <td>
-                      <AttributionForm callId={c.id} setterId={c.setter_id} setters={setters ?? []} back={back} />
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {!calls?.length && <p className="muted">No calls in this range.</p>}
-      </>
-    )
-  }
-
-  if (person.role === 'triager') {
-    const { data: eods } = await supabase
-      .from('triager_eod')
-      .select('report_date, calls_on_calendar, calls_held, pushed_to_closer, dq, updated_at')
-      .eq('rep_id', person.id)
-      .gte('report_date', range.from)
-      .lte('report_date', range.to)
-      .order('report_date', { ascending: false })
-    entries = (
-      <>
-        <h2>Triager EODs</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>On calendar</th>
-              <th>Held</th>
-              <th>No-shows</th>
-              <th>Pushed</th>
-              <th>DQ</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(eods ?? []).map((e: Row) => (
-              <tr key={e.report_date}>
-                <td>{prettyDate(e.report_date)}</td>
-                <td>{num(e.calls_on_calendar)}</td>
-                <td>{num(e.calls_held)}</td>
-                <td>{num(e.calls_on_calendar - e.calls_held)}</td>
-                <td>{num(e.pushed_to_closer)}</td>
-                <td>{num(e.dq)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!eods?.length && <p className="muted">No triager EODs in this range.</p>}
-      </>
-    )
+          <CallsTable calls={await callsWhere('closer_id', person.id)} names={names} setters={setters} triagers={triagers} back={back} />
+        </section>,
+      )
+    }
   }
 
   return (
@@ -263,27 +287,40 @@ export default async function RepDetail({
           <Link href={`/dashboard?${new URLSearchParams(rangeParams)}`}>← Dashboard</Link>
         </p>
         <h1>
-          {person.name} <span className="tag cap">{person.role}</span>
+          {person.name}
+          {roles
+            .filter((r) => r !== 'unassigned')
+            .map((r) => (
+              <span key={r} className="tag cap">
+                {r}
+              </span>
+            ))}
           {!person.active && <span className="tag">inactive</span>}
         </h1>
         <Flash ok={sp.ok} error={sp.error} />
-        <div className="windows">
-          {windows.map((w) => (
-            <div key={w.label} className="card">
-              <h3>{w.label}</h3>
-              <dl>
-                {summary.stats.map(([label, fmt]) => (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>{w.row ? fmt(w.row) : '–'}</dd>
-                  </div>
-                ))}
-              </dl>
+        {windows.map((w) => (
+          <div key={w.role}>
+            {windows.length > 1 && <h3>{w.s.title}</h3>}
+            <div className="windows">
+              {w.rows.map((x) => (
+                <div key={x.label} className="card">
+                  <h3>{x.label}</h3>
+                  <dl>
+                    {w.s.stats.map(([label, fmt]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{x.row ? fmt(x.row) : '–'}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
         <RangeFilter path={`/dashboard/rep/${id}`} range={range} />
-        {entries}
+        {sections}
+        <p className="muted small">Managers can correct the setter or triager on any call here; each change is kept in the edit history.</p>
       </main>
     </>
   )

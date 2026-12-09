@@ -15,7 +15,7 @@ async function updateCall(formData: FormData) {
   const date = String(formData.get('date'))
   const parsed = readCall(formData)
   if (parsed.error) redirect(`/calls/${id}?${q({ error: parsed.error })}`)
-  // Edits the existing row, so totals never double-count. Setter is not sent: only managers change it.
+  // Edits the existing row, so totals never double-count. Setter and triager are not sent: only managers change them.
   const { error } = await supabase.from('closer_calls').update(parsed.values!).eq('id', id)
   if (error) redirect(`/calls/${id}?${q({ error: error.message })}`)
   redirect(`/calls?${q({ date, ok: 'Call updated.' })}`)
@@ -32,22 +32,25 @@ export default async function EditCall({
   const { supabase, rep } = await requireRep('closer')
   const { data: call } = await supabase
     .from('closer_calls')
-    .select('id, report_date, prospect_name, setter_id, outcome, cash_collected, notes')
+    .select('id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, notes')
     .eq('id', id)
     .maybeSingle()
   if (!call) notFound()
-  const { data: setters } = await supabase.from('reps').select('id, name').eq('role', 'setter').order('name')
+  const [{ data: setters }, { data: triagers }] = await Promise.all([
+    supabase.from('reps').select('id, name').contains('roles', ['setter']).order('name'),
+    supabase.from('reps').select('id, name').contains('roles', ['triager']).order('name'),
+  ])
 
   return (
     <>
-      <Nav rep={rep} />
+      <Nav rep={rep} active="/calls" />
       <main className="narrow">
         <p>
           <Link href={`/calls?date=${call.report_date}`}>← My calls</Link>
         </p>
         <h1>Edit call · {prettyDate(call.report_date)}</h1>
         <Flash error={sp.error} />
-        <CallForm action={updateCall} setters={setters ?? []} date={call.report_date} call={call} lockSetter submitLabel="Save changes" />
+        <CallForm action={updateCall} setters={setters ?? []} triagers={triagers ?? []} date={call.report_date} call={call} lockAttribution submitLabel="Save changes" />
       </main>
     </>
   )

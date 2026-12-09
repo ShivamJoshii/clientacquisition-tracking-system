@@ -44,7 +44,7 @@ export default async function TriagerEOD({ searchParams }: { searchParams: Promi
 
   return (
     <>
-      <Nav rep={rep} />
+      <Nav rep={rep} active="/triager" />
       <main className="narrow">
         <h1>Triager EOD</h1>
         <p className="muted">

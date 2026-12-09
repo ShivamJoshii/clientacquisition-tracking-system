@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { getSettings, getToday, requireRep } from '@/lib/auth'
 import { prettyDate, resolveRange } from '@/lib/dates'
-import { money, num, pct, ratio, time } from '@/lib/format'
+import { money, num, pct, quality, ratio, time } from '@/lib/format'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import RangeFilter from '@/components/RangeFilter'
@@ -91,7 +91,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           </thead>
           <tbody>
             {(status ?? []).map((s: Row) => (
-              <tr key={s.rep_id}>
+              <tr key={`${s.rep_id}-${s.role}`}>
                 <td>
                   <Link href={repHref(s.rep_id)}>{s.rep_name}</Link>
                 </td>
@@ -132,6 +132,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <th>Resched.</th>
                 <th>Closes</th>
                 <th>Cash</th>
+                <th>Avg quality</th>
+                <th>Low quality</th>
               </tr>
             </thead>
             <tbody>
@@ -155,12 +157,15 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <td>{num(r.reschedules)}</td>
                   <td>{num(r.closes)}</td>
                   <td>{money(r.cash)}</td>
+                  <td>{quality(r.avg_quality, r.rated_calls)}</td>
+                  <td>{pct(r.low_quality_rate)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         <p className="muted small">
+          Quality is the closer's 1–5 rating of each prospect who showed up; low quality = rated 1 or 2.
           Dials and sets come from setter EODs. Call outcomes come from what closers report, attributed to the setter
           they picked. Sets booked in this range are not the denominator for these outcomes. No-show and cancellation
           rates use reported eligible appointments (any outcome except Rescheduled); DQ rate uses all calls with a
@@ -224,43 +229,62 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     const { data, error } = await supabase.rpc('dash_triagers', args)
     loadError = error?.message
     body = (
-      <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Triager</th>
-              <th>On calendar</th>
-              <th>Held</th>
-              <th>No-shows</th>
-              <th>Show rate</th>
-              <th>Pushed to closer</th>
-              <th>Push rate</th>
-              <th>DQs</th>
-              <th>DQ rate</th>
-              <th>Days reported</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(data ?? []).map((r: Row) => (
-              <tr key={r.triager_id}>
-                <td>
-                  <Link href={repHref(r.triager_id)}>{r.triager_name}</Link>
-                  {!r.active && <span className="small muted"> (inactive)</span>}
-                </td>
-                <td>{num(r.calls_on_calendar)}</td>
-                <td>{num(r.calls_held)}</td>
-                <td>{num(r.no_shows)}</td>
-                <td>{pct(r.show_rate)}</td>
-                <td>{num(r.pushed_to_closer)}</td>
-                <td>{pct(r.push_rate)}</td>
-                <td>{num(r.dqs)}</td>
-                <td>{pct(r.dq_rate)}</td>
-                <td>{num(r.days_reported)}</td>
+      <>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th></th>
+                <th colSpan={6} className="group">Their triage EOD</th>
+                <th colSpan={7} className="group">Prospects they sent to closers</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+              <tr>
+                <th>Triager</th>
+                <th>On calendar</th>
+                <th>Held</th>
+                <th>Show rate</th>
+                <th>Pushed</th>
+                <th>Push rate</th>
+                <th>DQ rate</th>
+                <th>Calls</th>
+                <th>No-show rate</th>
+                <th>DQ rate</th>
+                <th>Closes</th>
+                <th>Cash</th>
+                <th>Avg quality</th>
+                <th>Low quality</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data ?? []).map((r: Row) => (
+                <tr key={r.triager_id ?? 'none'} className={r.triager_id ? '' : 'unassigned'}>
+                  <td>
+                    {r.triager_id ? <Link href={repHref(r.triager_id)}>{r.triager_name}</Link> : r.triager_name}
+                    {!r.active && <span className="small muted"> (inactive)</span>}
+                  </td>
+                  <td>{r.triager_id ? num(r.calls_on_calendar) : '–'}</td>
+                  <td>{r.triager_id ? num(r.calls_held) : '–'}</td>
+                  <td>{pct(r.show_rate)}</td>
+                  <td>{r.triager_id ? num(r.pushed_to_closer) : '–'}</td>
+                  <td>{pct(r.push_rate)}</td>
+                  <td>{pct(r.dq_rate)}</td>
+                  <td>{num(r.closer_calls)}</td>
+                  <td>{pct(r.closer_no_show_rate)}</td>
+                  <td>{pct(r.closer_dq_rate)}</td>
+                  <td>{num(r.closer_closes)}</td>
+                  <td>{money(r.closer_cash)}</td>
+                  <td>{quality(r.avg_quality, r.rated_calls)}</td>
+                  <td>{pct(r.low_quality_rate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">
+          Left: what each triager reported in their EOD (no-shows = on calendar − held). Right: what closers reported
+          on calls where they named this triager, including the closer's 1–5 quality rating (low quality = 1 or 2).
+        </p>
+      </>
     )
   }
 
