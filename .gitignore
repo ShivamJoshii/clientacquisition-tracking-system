@@ -5,3 +5,5 @@ node_modules
 next-env.d.ts
 *.tsbuildinfo
 .netlify
+supabase/.branches
+supabase/.temp
