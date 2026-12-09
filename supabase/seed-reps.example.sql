@@ -1,4 +1,5 @@
--- Copy this file, fill in the real team, and run it once in the Supabase SQL Editor.
+-- Optional: bulk-load reps in the Supabase SQL Editor. Each rep still needs a login:
+-- set a temporary password for them on the Admin screen (Logins and passwords).
 -- role is one of: setter, triager, closer, manager. Emails must be the ones reps sign in with.
 insert into public.reps (name, email, role) values
   ('Sara Example',   'sara@yourcompany.com',   'manager'),

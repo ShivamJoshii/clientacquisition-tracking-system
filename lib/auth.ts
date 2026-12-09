@@ -3,7 +3,7 @@ import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
 
 export type Role = 'setter' | 'triager' | 'closer' | 'manager'
-export type Rep = { id: string; name: string; email: string; role: Role; active: boolean }
+export type Rep = { id: string; name: string; email: string; role: Role; active: boolean; must_change_password: boolean }
 
 export const HOME: Record<Role, string> = {
   setter: '/setter',
@@ -21,7 +21,7 @@ export const getSession = cache(async () => {
   if (!email) return { supabase, rep: null }
   const { data: rep } = await supabase
     .from('reps')
-    .select('id, name, email, role, active')
+    .select('id, name, email, role, active, must_change_password')
     .ilike('email', email.replace(/[%_\\]/g, '\\$&'))
     .eq('active', true)
     .maybeSingle<Rep>()
@@ -31,6 +31,7 @@ export const getSession = cache(async () => {
 export async function requireRep(...roles: Role[]) {
   const { supabase, rep } = await getSession()
   if (!rep) redirect('/login?error=not-on-list')
+  if (rep.must_change_password) redirect('/account/password')
   if (roles.length && !roles.includes(rep.role)) redirect(HOME[rep.role])
   return { supabase, rep }
 }

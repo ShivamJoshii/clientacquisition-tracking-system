@@ -6,6 +6,7 @@ import { outcomeLabel } from '@/lib/outcomes'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import AttributionForm from '@/components/AttributionForm'
+import { adminClient, changeLoginEmail, listLogins, MIN_PASSWORD, setLoginPassword } from '@/lib/supabase/admin'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const ROLES = ['setter', 'triager', 'closer', 'manager'] as const
@@ -26,8 +27,30 @@ async function addRep(formData: FormData) {
   const { supabase } = await requireRep('manager')
   const r = readRep(formData)
   if (r.error) back({ error: r.error })
+  const password = String(formData.get('password') ?? '')
+  if (password.length < MIN_PASSWORD) back({ error: `Temporary password needs at least ${MIN_PASSWORD} characters.` })
   const { error } = await supabase.from('reps').insert(r.values!)
-  back(error ? { error: error.code === '23505' ? 'That email is already on the list.' : error.message } : { ok: `Added ${r.values!.name}.` })
+  if (error) back({ error: error.code === '23505' ? 'That email is already on the list.' : error.message })
+  const loginError = await setLoginPassword(r.values!.email, password)
+  back(
+    loginError
+      ? { error: `Added ${r.values!.name}, but their login could not be created: ${loginError}. Use Set password below to try again.` }
+      : { ok: `Added ${r.values!.name}. They can sign in with ${r.values!.email} and the temporary password, then choose their own.` },
+  )
+}
+
+async function resetPassword(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const id = String(formData.get('id'))
+  const password = String(formData.get('password') ?? '')
+  if (password.length < MIN_PASSWORD) back({ error: `Temporary password needs at least ${MIN_PASSWORD} characters.` })
+  const { data: rep } = await supabase.from('reps').select('name, email').eq('id', id).single()
+  if (!rep) back({ error: 'Rep not found.' })
+  const loginError = await setLoginPassword(rep!.email, password)
+  if (loginError) back({ error: `Could not set the password: ${loginError}` })
+  await supabase.from('reps').update({ must_change_password: true }).eq('id', id)
+  back({ ok: `Temporary password set for ${rep!.name}. They will choose their own when they sign in.` })
 }
 
 async function updateRep(formData: FormData) {
@@ -38,7 +61,12 @@ async function updateRep(formData: FormData) {
   if (r.error) back({ error: r.error })
   const active = formData.get('active') === 'on'
   if (id === me.id && (!active || r.values!.role !== 'manager')) back({ error: 'You cannot remove your own manager access.' })
+  const { data: before } = await supabase.from('reps').select('email').eq('id', id).single()
   const { error } = await supabase.from('reps').update({ ...r.values!, active }).eq('id', id)
+  if (!error && before && before.email.toLowerCase() !== r.values!.email) {
+    const loginError = await changeLoginEmail(before.email, r.values!.email)
+    if (loginError) back({ error: `Saved, but their login email could not be changed: ${loginError}` })
+  }
   back(error ? { error: error.code === '23505' ? 'That email is already on the list.' : error.message } : { ok: `Saved ${r.values!.name}.` })
 }
 
@@ -78,7 +106,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
   const { supabase, rep: me } = await requireRep('manager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
   const [{ data: reps }, { data: unassigned }, { data: history }] = await Promise.all([
-    supabase.from('reps').select('id, name, email, role, active').order('active', { ascending: false }).order('role').order('name'),
+    supabase.from('reps').select('id, name, email, role, active, must_change_password').order('active', { ascending: false }).order('role').order('name'),
     supabase
       .from('closer_calls')
       .select('id, report_date, prospect_name, closer_id, setter_id, outcome')
@@ -89,6 +117,14 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
     supabase.from('edit_history').select('*').order('changed_at', { ascending: false }).limit(50),
   ])
   const names = new Map((reps ?? []).map((r: Row) => [r.id, r.name]))
+  let loginEmails: Set<string> | null = null
+  try {
+    loginEmails = new Set((await listLogins(adminClient())).map((u) => (u.email ?? '').toLowerCase()))
+  } catch {
+    loginEmails = null // secret key missing: shown as a warning below
+  }
+  const loginStatus = (r: Row) =>
+    !loginEmails ? '?' : !loginEmails.has(r.email.toLowerCase()) ? 'No login yet' : r.must_change_password ? 'Temporary password' : 'Password set'
   const setters = (reps ?? []).filter((r: Row) => r.role === 'setter' && r.active)
   const zones = Intl.supportedValuesOf('timeZone')
 
@@ -101,7 +137,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
 
         <h2>Reps</h2>
         <p className="muted small">
-          Reps sign in with the email listed here. Deactivating a rep blocks their sign-in and hides them from the
+          Reps sign in with the email listed here and a password. New reps need a temporary password, which they replace on first sign-in. Deactivating a rep blocks their sign-in and hides them from the
           Missing list; their past entries stay in the numbers.
         </p>
         <div className="scroll">
@@ -150,11 +186,52 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
                         </option>
                       ))}
                     </select>
-                    <span />
+                    <input name="password" type="text" placeholder="Temporary password" minLength={MIN_PASSWORD} required aria-label="Temporary password" autoComplete="off" />
                     <button className="small-btn">Add rep</button>
                   </form>
                 </td>
               </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Logins and passwords</h2>
+        {!loginEmails && (
+          <p className="flash err">The server is missing SUPABASE_SECRET_KEY, so logins cannot be created or reset.</p>
+        )}
+        <p className="muted small">
+          Set a temporary password and share it with the rep. They choose their own the next time they sign in. Use
+          this for new reps without a login and for forgotten passwords.
+        </p>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Rep</th>
+                <th>Login</th>
+                <th>Set a temporary password</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(reps ?? [])
+                .filter((r: Row) => r.active)
+                .map((r: Row) => (
+                  <tr key={r.id}>
+                    <td>
+                      {r.name} <span className="small muted">{r.email}</span>
+                    </td>
+                    <td>
+                      <span className={`tag ${loginStatus(r) === 'Password set' ? 'submitted' : 'not_yet'}`}>{loginStatus(r)}</span>
+                    </td>
+                    <td>
+                      <form action={resetPassword} className="inline">
+                        <input type="hidden" name="id" value={r.id} />
+                        <input name="password" type="text" placeholder="Temporary password" minLength={MIN_PASSWORD} required autoComplete="off" aria-label={`Temporary password for ${r.name}`} />
+                        <button className="small-btn">Set password</button>
+                      </form>
+                    </td>
+                  </tr>
+                ))}
             </tbody>
           </table>
         </div>

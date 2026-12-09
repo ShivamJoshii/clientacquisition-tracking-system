@@ -7,7 +7,7 @@ One mobile-friendly web app where setters, triagers and closers file their end-o
 - **Closers**: one entry per call (prospect, setter responsible, outcome, cash on a close, notes), plus a one-tap "Confirm EOD", which also works on a zero-call day.
 - **Managers**: dashboard with Overview, Setters, Closers and Triagers tabs; Today, Yesterday, This Week, This Month or a custom range; Submitted / Missing list; a page per rep with 7-day and 30-day views and every entry; an Admin page for reps, setter attribution, time zone, cut-off and the edit history.
 
-Stack: Next.js 16 (App Router) · Supabase (Postgres, email-link login, row level security) · Netlify.
+Stack: Next.js 16 (App Router) · Supabase (Postgres, email + password login, row level security) · Netlify.
 
 ## How the numbers work
 
@@ -36,7 +36,7 @@ Rules enforced by the database, not just the screens:
 
 - A rep sees and edits only their own entries. Managers see everything.
 - Only managers can change setter attribution, add or change reps, or see the dashboard and edit history.
-- Only emails on the active rep list can sign in; deactivated reps lose access straight away.
+- Nobody can sign themselves up. A manager creates each login on the Admin screen with a temporary password, and the rep must choose their own password before they can use the app. Deactivated reps lose access straight away.
 - Cash is stored only on Closed Won calls, so changing an outcome never leaves stray cash behind.
 - One setter EOD and one triager EOD per rep per day; saving again updates it.
 - No reports for future dates.
@@ -48,31 +48,37 @@ Use the company email for every account, so access survives if someone leaves.
 
 ### 1. Supabase (database and login)
 
-1. Create a project at [supabase.com](https://supabase.com) under the company account. Pick the region closest to the team.
-2. Open **SQL Editor**, paste the whole of `supabase/migrations/20261209000000_eod_tracker.sql`, and run it. (Or with the Supabase CLI: `npx supabase link` then `npx supabase db push`.)
-3. Load the rep list: copy `supabase/seed-reps.example.sql`, fill in names, work emails and roles, and run it in the SQL Editor. Include at least one manager. More reps can be added later from the Admin screen.
-4. **Authentication → URL Configuration**: set *Site URL* to the app's address (for example `https://eod.yourcompany.com`, or the Netlify address), and add `https://<that address>/auth/confirm` under *Redirect URLs*.
-5. **Authentication → Emails → Magic Link** (and *Confirm signup*): replace the link in the template with the one in `supabase/templates/magic_link.html`:
-   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`
-   This lets a rep open the link on any browser or phone, not just the one they requested it from.
-6. **Authentication → SMTP**: connect a real email sender (Resend, Postmark, SendGrid or the company's own). Supabase's built-in sender is only for testing and allows very few emails per hour, which a whole team signing in will hit.
-7. **Project Settings → API**: copy the *Project URL* and the *publishable* key for step 3.
+1. Create a project at [supabase.com](https://supabase.com) under the company account.
+2. Run the files in `supabase/migrations/` in order, in **SQL Editor** (or `npx supabase link` then `npx supabase db push`).
+3. Add the managers to the rep list in SQL Editor:
+   `insert into reps (name, email, role) values ('Sara', 'sara@yourcompany.com', 'manager');`
+   Everyone else can be added later on the Admin screen.
+4. **Authentication → Sign In / Providers**: turn **off** "Allow new users to sign up". Keep Email enabled. Logins are only created by managers.
+5. **Authentication → Users → Add user → Create new user**: create a login for each manager with a temporary password and "Auto confirm user" ticked. They choose their own password on first sign-in.
+6. **Project Settings → API Keys**: copy the *Project URL*, the *publishable* key and the *secret* key for step 3.
+
+No email sender is needed: there are no sign-in emails, and forgotten passwords are reset by a manager.
 
 ### 2. GitHub
 
-Create a private repository under the company account and push this folder to it.
+Push this folder to a private repository under the company account.
 
 ### 3. Netlify (hosting)
 
-1. **Add new site → Import from Git**, pick the repository. Netlify detects Next.js; `netlify.toml` sets the build command.
-2. Under **Environment variables** add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from Supabase.
-3. Deploy. Optionally connect a company subdomain under **Domain management**, then update the Supabase *Site URL* and *Redirect URLs* to match.
+1. **Add new site → Import from Git**, pick the repository. `netlify.toml` sets the build command.
+2. Under **Environment variables** add:
+   - `NEXT_PUBLIC_SUPABASE_URL`: the Project URL
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: the publishable key
+   - `SUPABASE_SECRET_KEY`: the secret key. Mark it secret. Only the server uses it, to create logins and reset passwords; it never reaches the browser.
+3. Deploy. Optionally connect a company subdomain under **Domain management**.
 
-### 4. First sign-in
+### 4. First sign-in and adding the team
 
-1. A manager opens the site, enters their work email and taps the link in the email.
-2. In **Admin**, set the team **time zone** (decides what counts as "today") and the **daily cut-off** (after which a missing report shows as Missing).
-3. Pilot with one setter and one closer for two days, then roll out and pin the link in the team chat.
+1. A manager signs in with their email and temporary password, then chooses their own.
+2. In **Admin**, set the team **time zone** and **daily cut-off**.
+3. Add each rep with name, work email, role and a temporary password. Send them the link, their email and the temporary password. On first sign-in they choose their own password, and they stay signed in on that phone.
+4. Forgotten password: in **Admin → Logins and passwords**, set a new temporary password and send it to them.
+5. Pilot with one setter and one closer for two days, then roll out and pin the link in the team chat (tip: "Add to Home Screen").
 
 ## Develop locally
 
@@ -80,16 +86,18 @@ Needs Node 20+ and Docker.
 
 ```bash
 npm install
-npx supabase start          # local Postgres, auth and an email inbox at http://127.0.0.1:54324
-cp .env.example .env.local  # use the API URL and publishable key printed by supabase start
+npx supabase start          # local Postgres and auth
+cp .env.example .env.local  # use the API URL, publishable key and secret key printed by supabase start
 npm run dev                 # http://127.0.0.1:3000
 ```
 
-Add reps locally with `psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -f your-reps.sql`. Sign-in links land in the local inbox.
+Add a manager locally with psql (`postgresql://postgres:postgres@127.0.0.1:54322/postgres`), create their login with the secret key or Supabase Studio, then add everyone else from Admin.
 
 ## Tests
 
-`npm run test:db` runs the plan's acceptance tests, plus the access and edit rules, against a throwaway local Postgres (62 checks). It needs the PostgreSQL 16 server binaries (`PGBIN` points at them).
+`npm run test:db` runs the plan's acceptance tests, plus the access and edit rules, against a throwaway local Postgres (66 checks). It needs the PostgreSQL 16 server binaries (`PGBIN` points at them).
+
+`tests/e2e.mjs` clicks through the real app in Chrome against a local Supabase (45 checks, including sign-in, forced password change and password reset). See the top of the file for how to run it.
 
 ## Not in this version (on purpose)
 

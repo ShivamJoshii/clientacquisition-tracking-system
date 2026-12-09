@@ -248,4 +248,16 @@ set role authenticated;
 select assert_eq('Deactivated rep sees none of their old entries', (select count(*) from setter_eod), 0::bigint);
 reset role;
 
+
+-- Password flag: a rep can clear only their own must-change-password flag.
+select login('tia@example.com');
+set role authenticated;
+select assert_eq('New rep must change their password', (select must_change_password from reps where email = 'tia@example.com'), true);
+select mark_password_changed();
+select assert_eq('Rep clears their own must-change flag', (select must_change_password from reps where email = 'tia@example.com'), false);
+select assert_eq('Other reps keep their flag', (select must_change_password from reps where email = 'sid@example.com'), true);
+with u as (update reps set must_change_password = false where email = 'sid@example.com' returning 1)
+select assert_eq('Rep cannot clear another rep''s flag by editing reps directly', (select count(*) from u), 0::bigint);
+reset role;
+
 \echo 'All acceptance tests passed.'

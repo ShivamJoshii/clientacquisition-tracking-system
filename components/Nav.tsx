@@ -21,6 +21,7 @@ export default function Nav({ rep, active }: { rep: Rep; active?: string }) {
       </nav>
       <form action="/auth/signout" method="post" className="who">
         <span>{rep.name}</span>
+        <Link href="/account/password">Password</Link>
         <button className="link">Sign out</button>
       </form>
     </header>

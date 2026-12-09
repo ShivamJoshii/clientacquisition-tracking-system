@@ -1,5 +1,7 @@
-// Browser click-through of the acceptance tests against a local app + local Supabase seeded with the
-// example reps in this file (maya/sam/sid/cara/cole/tia@example.com). Run: CHROME_PATH=... node tests/e2e.mjs
+// Browser click-through of the acceptance tests against a local app + local Supabase.
+// Needs one manager on the rep list (maya@example.com) with no login yet; the test creates
+// her login with the secret key (like "Add user" in the Supabase dashboard), then she adds
+// the other reps from the Admin screen. Run: CHROME_PATH=... SUPABASE_SECRET_KEY=... node tests/e2e.mjs
 import { chromium } from 'playwright-core'
 const BASE = 'http://127.0.0.1:3000', MAIL = 'http://127.0.0.1:54324'
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome', args: ['--no-sandbox'] })
@@ -7,41 +9,77 @@ let failures = 0
 const ok = (cond, label) => { console.log(`${cond ? 'PASS' : 'FAIL'}: ${label}`); if (!cond) failures++ }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function latestLink(email) {
-  for (let i = 0; i < 20; i++) {
-    const r = await (await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent('to:' + email)}`)).json()
-    if (r.messages?.length) {
-      const m = await (await fetch(`${MAIL}/api/v1/message/${r.messages[0].ID}`)).json()
-      await fetch(`${MAIL}/api/v1/messages`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ IDs: [r.messages[0].ID] }) })
-      return m.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, '&')
-    }
-    await sleep(500)
-  }
-  return null
-}
+const API = 'http://127.0.0.1:54321'
+const SECRET = process.env.SUPABASE_SECRET_KEY
+const PUBLISHABLE = process.env.SUPABASE_PUBLISHABLE_KEY
+const TEMP = 'Temp-pass-123', MINE = 'My-own-pass-456'
 
-async function login(email, mobile = false) {
+async function signIn(email, password, mobile = false) {
   const ctx = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 } } : { viewport: { width: 1280, height: 900 } })
   const page = await ctx.newPage()
   await page.goto(`${BASE}/login`)
   await page.fill('input[name=email]', email)
-  await page.click('button')
-  await page.waitForURL(/sent=/)
-  const link = await latestLink(email)
-  await page.goto(link)
+  await page.fill('input[name=password]', password)
+  await Promise.all([page.waitForNavigation(), page.click('button')])
   await page.waitForLoadState('networkidle')
+  return page
+}
+
+// First sign-in: temporary password, then forced to choose their own.
+async function login(email, mobile = false) {
+  let page = await signIn(email, TEMP, mobile)
+  if (page.url().includes('/login')) { await page.context().close(); page = await signIn(email, MINE, mobile) }
+  if (page.url().includes('/account/password')) {
+    await page.fill('input[name=password]', MINE)
+    await page.fill('input[name=confirm]', MINE)
+    await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save password")')])
+    await page.waitForLoadState('networkidle')
+  }
   return page
 }
 const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/tmp'}/${name}.png`, fullPage: true })
 
-// Unknown email gets the same message and no email
+// Bootstrap: create the first manager's login (what you do once in the Supabase dashboard)
 {
-  const ctx = await browser.newContext(); const page = await ctx.newPage()
-  await page.goto(`${BASE}/login`); await shot(page, '00-login')
-  await page.fill('input[name=email]', 'stranger@example.com'); await page.click('button'); await page.waitForURL(/sent=/)
-  await sleep(1500)
-  const r = await (await fetch(`${MAIL}/api/v1/search?query=to:stranger@example.com`)).json()
-  ok(!r.messages?.length, 'Unknown email gets no sign-in link')
+  const r = await fetch(`${API}/auth/v1/admin/users`, {
+    method: 'POST',
+    headers: { apikey: SECRET, authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'maya@example.com', password: TEMP, email_confirm: true }),
+  })
+  ok(r.ok, 'Bootstrap manager login created')
+  const signup = await fetch(`${API}/auth/v1/signup`, {
+    method: 'POST', headers: { apikey: PUBLISHABLE, 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'stranger@example.com', password: 'Whatever-123' }),
+  })
+  ok(!signup.ok, 'Nobody can sign themselves up')
+  const page = await signIn('maya@example.com', 'wrong-password')
+  ok((await page.locator('.flash.err').textContent()).includes('do not match'), 'Wrong password is refused')
+  await shot(page, '00-login')
+}
+
+// Manager: first sign-in forces a password change, then adds the team with temporary passwords
+{
+  const page = await signIn('maya@example.com', TEMP)
+  ok(page.url().includes('/account/password'), 'First sign-in goes to Choose your own password')
+  await shot(page, '00b-choose-password')
+  await page.goto(`${BASE}/dashboard`)
+  ok(page.url().includes('/account/password'), 'Cannot skip choosing a password')
+  await page.fill('input[name=password]', MINE); await page.fill('input[name=confirm]', MINE)
+  await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save password")')])
+  ok(page.url().includes('/dashboard'), 'After choosing a password, manager lands on the dashboard')
+  await page.goto(`${BASE}/admin`)
+  for (const [name, email, role] of [
+    ['Sam Setter', 'sam@example.com', 'setter'], ['Sid Setter', 'sid@example.com', 'setter'],
+    ['Cara Closer', 'cara@example.com', 'closer'], ['Cole Closer', 'cole@example.com', 'closer'],
+    ['Tia Triager', 'tia@example.com', 'triager'],
+  ]) {
+    const f = page.locator('form:has(button:has-text("Add rep"))')
+    await f.locator('input[name=name]').fill(name); await f.locator('input[name=email]').fill(email)
+    await f.locator('select[name=role]').selectOption(role); await f.locator('input[name=password]').fill(TEMP)
+    await Promise.all([page.waitForNavigation(), f.locator('button').click()])
+    ok((await page.locator('.flash.ok').textContent()).includes(`Added ${name}`), `Manager added ${name} with a login`)
+  }
+  ok(await page.locator('tr:has-text("Sam Setter") .tag:text("Temporary password")').count() === 1, 'Admin shows new rep on a temporary password')
 }
 
 // Setter
@@ -141,8 +179,22 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.goto(`${BASE}/dashboard`)
   ok(await page.locator('tr:has-text("Sid Setter") .tag.missing').count() === 1, 'After cut-off, unreported setter shows Missing')
   ok(await page.locator('tr:has-text("Cara Closer") .tag.missing').count() === 1, 'Closer with calls but no EOD confirm shows Missing')
+  await page.goto(`${BASE}/admin`)
+  ok(await page.locator('tr:has-text("Sam Setter") .tag:text("Password set")').count() === 1, 'Admin shows rep who chose their own password')
+  const resetForm = page.locator('tr:has-text("Sam Setter") form:has(button:has-text("Set password"))')
+  await resetForm.locator('input[name=password]').fill('Reset-pass-789')
+  await Promise.all([page.waitForNavigation(), resetForm.locator('button').click()])
+  ok((await page.locator('.flash.ok').textContent()).includes('Temporary password set for Sam Setter'), 'Manager reset a forgotten password')
+  await page.goto(`${BASE}/dashboard`)
   await page.click('text=Sam Setter'); await page.waitForURL(/\/dashboard\/rep\//); await shot(page, '21-rep-detail')
   ok(await page.locator('h3:text("Last 7 days")').count() === 1, 'Rep page shows 7-day and 30-day views')
+}
+// Reset password works and forces a new choice; the old one stops working
+{
+  const old = await signIn('sam@example.com', MINE)
+  ok(old.url().includes('/login'), 'Old password no longer works after reset')
+  const page = await signIn('sam@example.com', 'Reset-pass-789', true)
+  ok(page.url().includes('/account/password'), 'Reset password forces choosing a new one')
 }
 await browser.close()
 console.log(failures ? `${failures} FAILED` : 'All app checks passed.')
