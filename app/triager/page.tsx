@@ -1,0 +1,83 @@
+import { Suspense } from 'react'
+import { redirect } from 'next/navigation'
+import { getToday, requireRep } from '@/lib/auth'
+import { count, dateField, q } from '@/lib/form'
+import { isDate, prettyDate } from '@/lib/dates'
+import Nav from '@/components/Nav'
+import Flash from '@/components/Flash'
+import DatePicker from '@/components/DatePicker'
+
+const FIELDS = [
+  { name: 'calls_on_calendar', label: 'Calls on calendar' },
+  { name: 'calls_held', label: 'Calls held' },
+  { name: 'pushed_to_closer', label: 'Set / pushed to a closer' },
+  { name: 'dq', label: 'DQ' },
+] as const
+
+async function save(formData: FormData) {
+  'use server'
+  const { supabase, rep } = await requireRep('triager')
+  const today = await getToday()
+  const date = dateField(formData, 'date', today)
+  const v = Object.fromEntries(FIELDS.map((f) => [f.name, count(formData, f.name)]))
+  const back = (p: Record<string, string>) => redirect(`/triager?${q({ date: date ?? today, ...p })}`)
+  if (!date || Object.values(v).some((n) => n === null)) back({ error: 'Enter whole numbers in every field.' })
+  if (v.calls_held! > v.calls_on_calendar!) back({ error: 'Calls held cannot be more than calls on calendar.' })
+  if (v.pushed_to_closer! + v.dq! > v.calls_held!) back({ error: 'Pushed plus DQ cannot be more than calls held.' })
+  const { error } = await supabase
+    .from('triager_eod')
+    .upsert({ rep_id: rep.id, report_date: date, ...v, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
+  back(error ? { error: error.message } : { ok: '1' })
+}
+
+export default async function TriagerEOD({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const sp = await searchParams
+  const { supabase, rep } = await requireRep('triager')
+  const today = await getToday()
+  const date = isDate(sp.date) && sp.date <= today ? sp.date : today
+  const { data: entry } = await supabase
+    .from('triager_eod')
+    .select('calls_on_calendar, calls_held, pushed_to_closer, dq')
+    .eq('rep_id', rep.id)
+    .eq('report_date', date)
+    .maybeSingle()
+
+  return (
+    <>
+      <Nav rep={rep} />
+      <main className="narrow">
+        <h1>Triager EOD</h1>
+        <p className="muted">
+          {prettyDate(date)} · {entry ? 'Already submitted. Saving again updates it.' : 'Not submitted yet.'}
+        </p>
+        <Flash ok={sp.ok ? `Saved for ${prettyDate(date)}.` : undefined} error={sp.error} />
+        <form action={save} className="card stack" key={date}>
+          <label>
+            Triager
+            <input value={rep.name} disabled />
+          </label>
+          <Suspense>
+            <DatePicker value={date} max={today} />
+          </Suspense>
+          <input type="hidden" name="date" value={date} />
+          {FIELDS.map((f) => (
+            <label key={f.name}>
+              {f.label}
+              <input
+                name={f.name}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                required
+                defaultValue={entry?.[f.name] ?? ''}
+              />
+            </label>
+          ))}
+          <p className="muted small">No-shows are worked out for you: calls on calendar minus calls held.</p>
+          <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
+        </form>
+      </main>
+    </>
+  )
+}

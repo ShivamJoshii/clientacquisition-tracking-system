@@ -1,0 +1,291 @@
+import Link from 'next/link'
+import { getSettings, getToday, requireRep } from '@/lib/auth'
+import { prettyDate, resolveRange } from '@/lib/dates'
+import { money, num, pct, ratio, time } from '@/lib/format'
+import Nav from '@/components/Nav'
+import Flash from '@/components/Flash'
+import RangeFilter from '@/components/RangeFilter'
+
+const TABS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'setters', label: 'Setters' },
+  { key: 'closers', label: 'Closers' },
+  { key: 'triagers', label: 'Triagers' },
+] as const
+
+type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const sp = await searchParams
+  const { supabase, rep } = await requireRep('manager')
+  const [today, settings] = await Promise.all([getToday(), getSettings()])
+  const range = resolveRange(today, sp.range, sp.from, sp.to)
+  const tab = TABS.some((t) => t.key === sp.tab) ? sp.tab : 'overview'
+  const args = { p_from: range.from, p_to: range.to }
+  const rangeParams: Record<string, string> =
+    range.key === 'custom' ? { range: 'custom', from: range.from, to: range.to } : { range: range.key }
+  const repHref = (id: string | null) =>
+    `/dashboard/rep/${id ?? 'unassigned'}?${new URLSearchParams(rangeParams)}`
+
+  let body: React.ReactNode = null
+  let loadError: string | undefined
+
+  if (tab === 'overview') {
+    // Submitted / Missing is for a single day: the chosen day, or today for longer ranges.
+    const statusDate = range.from === range.to ? range.to : today
+    const [{ data: o, error }, { data: status }] = await Promise.all([
+      supabase.rpc('dash_overview', args).single<Row>(),
+      supabase.rpc('submission_status', { p_date: statusDate }),
+    ])
+    loadError = error?.message
+    const missing = (status ?? []).filter((s: Row) => s.status === 'Missing')
+    const tiles = o
+      ? [
+          ['Dials', num(o.dials)],
+          ['Sets booked', num(o.sets_booked)],
+          ['Calls reported', num(o.calls_logged)],
+          ['Calls completed', num(o.calls_completed)],
+          ['No-shows', num(o.no_shows)],
+          ['DQs', num(o.dqs)],
+          ['Cancellations', num(o.cancellations)],
+          ['Reschedules', num(o.reschedules)],
+          ['Pitches', num(o.pitches)],
+          ['Closes', num(o.closes)],
+          ['Pitch-to-close', pct(o.pitch_to_close_rate)],
+          ['Cash collected', money(o.cash)],
+        ]
+      : []
+    body = (
+      <>
+        <div className="tiles">
+          {tiles.map(([label, value]) => (
+            <div key={label} className="tile">
+              <span>{label}</span>
+              <strong>{value}</strong>
+            </div>
+          ))}
+        </div>
+        {o && (
+          <p className="muted small">
+            {num(o.calls_pending)} call(s) pending an outcome · {num(o.unassigned_calls)} unassigned call(s), counted in
+            the totals above · Triage: {num(o.triage_on_calendar)} on calendar, {num(o.triage_held)} held,{' '}
+            {num(o.triage_no_shows)} no-shows, {num(o.triage_pushed)} pushed, {num(o.triage_dqs)} DQ
+          </p>
+        )}
+        <h2>
+          Who has submitted · {prettyDate(statusDate)}
+          {missing.length > 0 && <span className="tag no_show">{missing.length} missing</span>}
+        </h2>
+        <p className="muted small">
+          Cut-off {settings.cutoff_time.slice(0, 5)} ({settings.time_zone}). Before the cut-off, anyone who has not
+          reported shows as Not yet.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Rep</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(status ?? []).map((s: Row) => (
+              <tr key={s.rep_id}>
+                <td>
+                  <Link href={repHref(s.rep_id)}>{s.rep_name}</Link>
+                </td>
+                <td className="cap">{s.role}</td>
+                <td>
+                  <span className={`tag ${s.status.replace(' ', '_').toLowerCase()}`}>{s.status}</span>
+                </td>
+                <td>{time(s.submitted_at, settings.time_zone)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </>
+    )
+  }
+
+  if (tab === 'setters') {
+    const { data, error } = await supabase.rpc('dash_setters', args)
+    loadError = error?.message
+    body = (
+      <>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Setter</th>
+                <th>Dials</th>
+                <th>Sets</th>
+                <th>Dials / set</th>
+                <th>Calls</th>
+                <th>Pending</th>
+                <th>No-shows</th>
+                <th>No-show rate</th>
+                <th>DQs</th>
+                <th>DQ rate</th>
+                <th>Cancels</th>
+                <th>Cancel rate</th>
+                <th>Resched.</th>
+                <th>Closes</th>
+                <th>Cash</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data ?? []).map((r: Row) => (
+                <tr key={r.setter_id ?? 'unassigned'} className={r.setter_id ? '' : 'unassigned'}>
+                  <td>
+                    <Link href={repHref(r.setter_id)}>{r.setter_name}</Link>
+                    {!r.active && <span className="small muted"> (inactive)</span>}
+                  </td>
+                  <td>{r.setter_id ? num(r.dials) : '–'}</td>
+                  <td>{r.setter_id ? num(r.sets_booked) : '–'}</td>
+                  <td>{ratio(r.dials_per_set)}</td>
+                  <td>{num(r.calls_attributed)}</td>
+                  <td>{num(r.calls_pending)}</td>
+                  <td>{num(r.no_shows)}</td>
+                  <td>{pct(r.no_show_rate)}</td>
+                  <td>{num(r.dqs)}</td>
+                  <td>{pct(r.dq_rate)}</td>
+                  <td>{num(r.cancellations)}</td>
+                  <td>{pct(r.cancellation_rate)}</td>
+                  <td>{num(r.reschedules)}</td>
+                  <td>{num(r.closes)}</td>
+                  <td>{money(r.cash)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">
+          Dials and sets come from setter EODs. Call outcomes come from what closers report, attributed to the setter
+          they picked. Sets booked in this range are not the denominator for these outcomes. No-show and cancellation
+          rates use reported eligible appointments (any outcome except Rescheduled); DQ rate uses all calls with a
+          reported outcome. Pending calls are excluded from rates.
+        </p>
+      </>
+    )
+  }
+
+  if (tab === 'closers') {
+    const { data, error } = await supabase.rpc('dash_closers', args)
+    loadError = error?.message
+    body = (
+      <>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Closer</th>
+                <th>Calls reported</th>
+                <th>Pending</th>
+                <th>Completed</th>
+                <th>No-shows</th>
+                <th>Pitches</th>
+                <th>Closes</th>
+                <th>Pitch-to-close</th>
+                <th>Cash</th>
+                <th>EODs confirmed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data ?? []).map((r: Row) => (
+                <tr key={r.closer_id}>
+                  <td>
+                    <Link href={repHref(r.closer_id)}>{r.closer_name}</Link>
+                    {!r.active && <span className="small muted"> (inactive)</span>}
+                  </td>
+                  <td>{num(r.calls_logged)}</td>
+                  <td>{num(r.calls_pending)}</td>
+                  <td>{num(r.calls_completed)}</td>
+                  <td>{num(r.no_shows)}</td>
+                  <td>{num(r.pitches)}</td>
+                  <td>{num(r.closes)}</td>
+                  <td>{pct(r.pitch_to_close_rate)}</td>
+                  <td>{money(r.cash)}</td>
+                  <td>{num(r.eod_days)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">
+          Completed = the call happened (Closed Won, Pitched – Not Closed, Follow-Up Scheduled, Disqualified, Completed
+          – Not Pitched). Pitches = Closed Won, Pitched – Not Closed and Follow-Up Scheduled.
+        </p>
+      </>
+    )
+  }
+
+  if (tab === 'triagers') {
+    const { data, error } = await supabase.rpc('dash_triagers', args)
+    loadError = error?.message
+    body = (
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Triager</th>
+              <th>On calendar</th>
+              <th>Held</th>
+              <th>No-shows</th>
+              <th>Show rate</th>
+              <th>Pushed to closer</th>
+              <th>Push rate</th>
+              <th>DQs</th>
+              <th>DQ rate</th>
+              <th>Days reported</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(data ?? []).map((r: Row) => (
+              <tr key={r.triager_id}>
+                <td>
+                  <Link href={repHref(r.triager_id)}>{r.triager_name}</Link>
+                  {!r.active && <span className="small muted"> (inactive)</span>}
+                </td>
+                <td>{num(r.calls_on_calendar)}</td>
+                <td>{num(r.calls_held)}</td>
+                <td>{num(r.no_shows)}</td>
+                <td>{pct(r.show_rate)}</td>
+                <td>{num(r.pushed_to_closer)}</td>
+                <td>{pct(r.push_rate)}</td>
+                <td>{num(r.dqs)}</td>
+                <td>{pct(r.dq_rate)}</td>
+                <td>{num(r.days_reported)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <Nav rep={rep} active="/dashboard" />
+      <main className="wide">
+        <div className="tabs">
+          {TABS.map((t) => (
+            <Link
+              key={t.key}
+              href={`/dashboard?${new URLSearchParams({ ...rangeParams, tab: t.key })}`}
+              className={tab === t.key ? 'tab on' : 'tab'}
+            >
+              {t.label}
+            </Link>
+          ))}
+        </div>
+        <RangeFilter path="/dashboard" extra={{ tab }} range={range} />
+        <p className="muted">
+          {range.from === range.to ? prettyDate(range.from) : `${prettyDate(range.from)} – ${prettyDate(range.to)}`}
+        </p>
+        <Flash error={loadError} />
+        {body}
+      </main>
+    </>
+  )
+}

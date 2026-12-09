@@ -1,0 +1,252 @@
+import { redirect } from 'next/navigation'
+import { getSettings, getToday, requireRep } from '@/lib/auth'
+import { addDays, prettyDate } from '@/lib/dates'
+import { q } from '@/lib/form'
+import { outcomeLabel } from '@/lib/outcomes'
+import Nav from '@/components/Nav'
+import Flash from '@/components/Flash'
+import AttributionForm from '@/components/AttributionForm'
+
+type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+const ROLES = ['setter', 'triager', 'closer', 'manager'] as const
+const back = (p: Record<string, string>): never => redirect(`/admin?${q(p)}`)
+
+function readRep(formData: FormData) {
+  const name = String(formData.get('name') ?? '').trim()
+  const email = String(formData.get('email') ?? '').trim().toLowerCase()
+  const role = String(formData.get('role') ?? '')
+  if (!name) return { error: 'Enter a name.' }
+  if (!/^\S+@\S+\.\S+$/.test(email)) return { error: 'Enter a valid work email.' }
+  if (!(ROLES as readonly string[]).includes(role)) return { error: 'Pick a role.' }
+  return { values: { name, email, role } }
+}
+
+async function addRep(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const r = readRep(formData)
+  if (r.error) back({ error: r.error })
+  const { error } = await supabase.from('reps').insert(r.values!)
+  back(error ? { error: error.code === '23505' ? 'That email is already on the list.' : error.message } : { ok: `Added ${r.values!.name}.` })
+}
+
+async function updateRep(formData: FormData) {
+  'use server'
+  const { supabase, rep: me } = await requireRep('manager')
+  const id = String(formData.get('id'))
+  const r = readRep(formData)
+  if (r.error) back({ error: r.error })
+  const active = formData.get('active') === 'on'
+  if (id === me.id && (!active || r.values!.role !== 'manager')) back({ error: 'You cannot remove your own manager access.' })
+  const { error } = await supabase.from('reps').update({ ...r.values!, active }).eq('id', id)
+  back(error ? { error: error.code === '23505' ? 'That email is already on the list.' : error.message } : { ok: `Saved ${r.values!.name}.` })
+}
+
+async function saveSettings(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const time_zone = String(formData.get('time_zone') ?? '')
+  const cutoff_time = String(formData.get('cutoff_time') ?? '')
+  if (!Intl.supportedValuesOf('timeZone').includes(time_zone)) back({ error: 'Pick a valid time zone.' })
+  if (!/^\d{2}:\d{2}$/.test(cutoff_time)) back({ error: 'Enter a cut-off time.' })
+  const { error } = await supabase.from('settings').update({ time_zone, cutoff_time }).eq('id', true)
+  back(error ? { error: error.message } : { ok: 'Settings saved.' })
+}
+
+const FIELD: Record<string, string> = {
+  setter_id: 'Setter', closer_id: 'Closer', rep_id: 'Rep', outcome: 'Outcome', cash_collected: 'Cash',
+  prospect_name: 'Prospect', report_date: 'Date', sets_booked: 'Sets', calls_on_calendar: 'On calendar',
+  calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ',
+}
+const label = (f: string) => FIELD[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ')
+
+function describe(h: Row, names: Map<string, string>) {
+  const show = (field: string, v: unknown) => {
+    if (v === null || v === undefined) return field === 'setter_id' ? 'Unassigned' : '–'
+    if (field.endsWith('_id') && names.has(String(v))) return names.get(String(v))
+    if (field === 'outcome') return outcomeLabel(String(v))
+    return String(v)
+  }
+  return Object.entries(h.changes as Record<string, { old: unknown; new: unknown }>)
+    .filter(([f]) => !['id', 'submitted_at', 'confirmed_at', 'created_at'].includes(f))
+    .map(([f, v]) => (h.action === 'delete' ? `${label(f)}: ${show(f, v.old)}` : `${label(f)}: ${show(f, v.old)} → ${show(f, v.new)}`))
+    .join('; ')
+}
+
+export default async function Admin({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const sp = await searchParams
+  const { supabase, rep: me } = await requireRep('manager')
+  const [today, settings] = await Promise.all([getToday(), getSettings()])
+  const [{ data: reps }, { data: unassigned }, { data: history }] = await Promise.all([
+    supabase.from('reps').select('id, name, email, role, active').order('active', { ascending: false }).order('role').order('name'),
+    supabase
+      .from('closer_calls')
+      .select('id, report_date, prospect_name, closer_id, setter_id, outcome')
+      .is('setter_id', null)
+      .gte('report_date', addDays(today, -29))
+      .order('report_date', { ascending: false })
+      .limit(100),
+    supabase.from('edit_history').select('*').order('changed_at', { ascending: false }).limit(50),
+  ])
+  const names = new Map((reps ?? []).map((r: Row) => [r.id, r.name]))
+  const setters = (reps ?? []).filter((r: Row) => r.role === 'setter' && r.active)
+  const zones = Intl.supportedValuesOf('timeZone')
+
+  return (
+    <>
+      <Nav rep={me} active="/admin" />
+      <main className="wide">
+        <h1>Admin</h1>
+        <Flash ok={sp.ok} error={sp.error} />
+
+        <h2>Reps</h2>
+        <p className="muted small">
+          Reps sign in with the email listed here. Deactivating a rep blocks their sign-in and hides them from the
+          Missing list; their past entries stay in the numbers.
+        </p>
+        <div className="scroll">
+          <table className="edit">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Active</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {(reps ?? []).map((r: Row) => (
+                <tr key={r.id} className={r.active ? '' : 'inactive'}>
+                  <td colSpan={5}>
+                    <form action={updateRep} className="row-form">
+                      <input type="hidden" name="id" value={r.id} />
+                      <input name="name" defaultValue={r.name} required aria-label="Name" />
+                      <input name="email" type="email" defaultValue={r.email} required aria-label="Email" />
+                      <select name="role" defaultValue={r.role} aria-label="Role">
+                        {ROLES.map((role) => (
+                          <option key={role} value={role} className="cap">
+                            {role}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="check">
+                        <input type="checkbox" name="active" defaultChecked={r.active} /> Active
+                      </label>
+                      <button className="small-btn">Save</button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+              <tr>
+                <td colSpan={5}>
+                  <form action={addRep} className="row-form">
+                    <input name="name" placeholder="New rep name" required aria-label="Name" />
+                    <input name="email" type="email" placeholder="work@company.com" required aria-label="Email" />
+                    <select name="role" defaultValue="setter" aria-label="Role">
+                      {ROLES.map((role) => (
+                        <option key={role} value={role}>
+                          {role}
+                        </option>
+                      ))}
+                    </select>
+                    <span />
+                    <button className="small-btn">Add rep</button>
+                  </form>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Unassigned calls · last 30 days</h2>
+        {unassigned?.length ? (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Prospect</th>
+                  <th>Closer</th>
+                  <th>Outcome</th>
+                  <th>Setter responsible</th>
+                </tr>
+              </thead>
+              <tbody>
+                {unassigned.map((c: Row) => (
+                  <tr key={c.id}>
+                    <td>{prettyDate(c.report_date)}</td>
+                    <td>{c.prospect_name}</td>
+                    <td>{names.get(c.closer_id)}</td>
+                    <td>
+                      <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
+                    </td>
+                    <td>
+                      <AttributionForm callId={c.id} setterId={null} setters={setters} back="/admin" />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="muted">No unassigned calls in the last 30 days.</p>
+        )}
+        <p className="muted small">To correct a call that already has a setter, open the closer from the dashboard.</p>
+
+        <h2>Team settings</h2>
+        <form action={saveSettings} className="card row-form settings">
+          <label>
+            Time zone (decides what counts as today)
+            <select name="time_zone" defaultValue={settings.time_zone}>
+              {zones.map((z) => (
+                <option key={z}>{z}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Daily cut-off (after this, no report = Missing)
+            <input type="time" name="cutoff_time" defaultValue={settings.cutoff_time.slice(0, 5)} required />
+          </label>
+          <button className="small-btn">Save settings</button>
+        </form>
+
+        <h2>Edit history · latest 50</h2>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Who</th>
+                <th>What</th>
+                <th>Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(history ?? []).map((h: Row) => (
+                <tr key={h.id}>
+                  <td className="nowrap">
+                    {new Date(h.changed_at).toLocaleString('en-US', {
+                      timeZone: settings.time_zone,
+                      month: 'short',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </td>
+                  <td>{h.changed_by ? names.get(h.changed_by) : 'System'}</td>
+                  <td>
+                    {h.action === 'delete' ? 'Deleted ' : ''}
+                    {h.table_name.replace('_', ' ')}
+                  </td>
+                  <td className="small">{describe(h, names)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!history?.length && <p className="muted">No edits yet.</p>}
+      </main>
+    </>
+  )
+}
