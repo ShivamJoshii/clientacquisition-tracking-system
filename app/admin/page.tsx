@@ -89,6 +89,21 @@ const FIELD: Record<string, string> = {
 }
 const label = (f: string) => FIELD[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ')
 
+async function saveWebhook(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const url = String(formData.get('webhook') ?? '').trim()
+  const { error } = await supabase.rpc('set_discord_webhook', { p_url: url || null })
+  back(error ? { error: error.message } : { ok: url ? 'Discord webhook saved. Use Send test message to check it.' : 'Discord alerts turned off.' })
+}
+
+async function testWebhook() {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const { error } = await supabase.rpc('send_discord_test')
+  back(error ? { error: error.message } : { ok: 'Test message sent. Check the Discord channel.' })
+}
+
 function describe(h: Row, names: Map<string, string>) {
   const show = (field: string, v: unknown) => {
     if (v === null || v === undefined) return field === 'setter_id' ? 'Unassigned' : '–'
@@ -118,7 +133,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
   const sp = await searchParams
   const { supabase, rep: me } = await requireRep('manager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
-  const [{ data: reps }, { data: unassigned }, { data: history }] = await Promise.all([
+  const [{ data: reps }, { data: unassigned }, { data: history }, { data: alert }] = await Promise.all([
     supabase.from('reps').select('id, name, email, roles, active, must_change_password').order('active', { ascending: false }).order('name'),
     supabase
       .from('closer_calls')
@@ -128,6 +143,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
       .order('report_date', { ascending: false })
       .limit(100),
     supabase.from('edit_history').select('*').order('changed_at', { ascending: false }).limit(50),
+    supabase.rpc('discord_alert_status').maybeSingle<{ configured: boolean; last_sent: string | null; last_missed: number | null }>(),
   ])
   const names = new Map((reps ?? []).map((r: Row) => [r.id, r.name]))
   let loginEmails: Set<string> | null = null
@@ -293,6 +309,33 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
           </label>
           <button className="small-btn">Save settings</button>
         </form>
+
+        <h2>Discord missed-report alert</h2>
+        <p className="muted small">
+          Every day at the cut-off ({settings.cutoff_time.slice(0, 5)}, {settings.time_zone}), setters and triagers who
+          have not filed their EOD are posted to your Discord channel. Nothing is posted if everyone reported. To get a
+          webhook URL in Discord: Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.
+        </p>
+        <div className="card stack">
+          <p>
+            Status:{' '}
+            {alert?.configured ? <span className="tag submitted">On</span> : <span className="tag not_yet">Off, no webhook yet</span>}
+            {alert?.last_sent && (
+              <span className="small muted">
+                {' '}· last check {prettyDate(alert.last_sent)}: {alert.last_missed} missed
+              </span>
+            )}
+          </p>
+          <form action={saveWebhook} className="inline">
+            <input name="webhook" type="url" placeholder={alert?.configured ? 'Paste a new webhook URL to replace it, or leave empty to turn off' : 'https://discord.com/api/webhooks/…'} autoComplete="off" style={{ flex: 1 }} aria-label="Discord webhook URL" />
+            <button className="small-btn">Save</button>
+          </form>
+          {alert?.configured && (
+            <form action={testWebhook}>
+              <button className="small-btn">Send test message</button>
+            </form>
+          )}
+        </div>
 
         <h2>Edit history · latest 50</h2>
         <div className="scroll">

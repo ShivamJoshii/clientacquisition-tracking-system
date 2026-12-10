@@ -277,6 +277,33 @@ select expect_error('Manager cannot remove their own manager role', $$update rep
 select expect_error('Roles must be from the list', $$update reps set roles = '{boss}' where email = 'cara@example.com'$$);
 reset role;
 
+
+-- Discord missed-report alert
+select login('maya@example.com');
+set role authenticated;
+select expect_error('Only a Discord webhook URL is accepted', $$select set_discord_webhook('https://evil.example.com/x')$$);
+select set_discord_webhook('https://discord.com/api/webhooks/123/abc_DEF-9');
+select assert_eq('Manager can add the Discord webhook', (select configured from discord_alert_status()), true);
+reset role;
+select login('sam@example.com');
+set role authenticated;
+select expect_error('A rep cannot change the Discord webhook', $$select set_discord_webhook(null)$$);
+select expect_error('A rep cannot send a test alert', $$select send_discord_test()$$);
+select expect_error('A rep cannot read the webhook', $$select * from private.alert_settings$$);
+reset role;
+update settings set cutoff_time = '23:59:59.999';
+select assert_eq('No alert before the cut-off', private.send_missed_report_alert(), 'before cut-off');
+update settings set cutoff_time = '00:00';
+select assert_eq('Alert counts setters and triagers who missed (closers are not included)',
+  (select count(*) from private.missed_reports(team_today()) where role = 'closer'), 0::bigint);
+select private.send_missed_report_alert();
+select assert_eq('One Discord message is sent after the cut-off', (select count(*) from net.sent), 1::bigint);
+select assert_eq('Alert names who missed', (select body->>'content' from net.sent) like '%Sid Setter (setter)%', true);
+select assert_eq('Alert leaves out people who reported', (select body->>'content' from net.sent) like '%Sam Setter%', false);
+select assert_eq('A second run the same day sends nothing', private.send_missed_report_alert(), 'already sent');
+select assert_eq('Still only one message', (select count(*) from net.sent), 1::bigint);
+select assert_eq('The check runs every 10 minutes', (select schedule from cron.jobs where name = 'missed-report-alert'), '*/10 * * * *');
+
 -- Anonymous visitors see nothing.
 set role anon;
 select expect_error('Anonymous visitor cannot read entries', 'select * from setter_eod');

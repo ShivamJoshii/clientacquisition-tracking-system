@@ -82,6 +82,10 @@ Push this folder to a private repository under the company account.
 4. Forgotten password: in **Admin → Logins and passwords**, set a new temporary password and send it to them.
 5. Pilot with one setter and one closer for two days, then roll out and pin the link in the team chat (tip: "Add to Home Screen").
 
+## Discord missed-report alert
+
+Every day at the cut-off, setters and triagers who have not filed their EOD are posted to a Discord channel. Nothing is posted when everyone reported. It runs inside Supabase (pg_cron checks every 10 minutes, pg_net sends the message), so it works even if nobody opens the app. Turn it on in **Admin → Discord missed-report alert** by pasting a channel webhook URL (Discord: Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL), then use **Send test message**.
+
 ## Develop locally
 
 Needs Node 20+ and Docker.
@@ -97,9 +101,9 @@ Add a manager locally with psql (`postgresql://postgres:postgres@127.0.0.1:54322
 
 ## Tests
 
-`npm run test:db` runs the plan's acceptance tests, plus the access and edit rules, against a throwaway local Postgres (86 checks). It needs the PostgreSQL 16 server binaries (`PGBIN` points at them).
+`npm run test:db` runs the plan's acceptance tests, plus the access and edit rules, against a throwaway local Postgres (99 checks). It needs the PostgreSQL 16 server binaries (`PGBIN` points at them).
 
-`tests/e2e.mjs` clicks through the real app in Chrome against a local Supabase (47 checks, including sign-in, forced password change and password reset). See the top of the file for how to run it.
+`tests/e2e.mjs` clicks through the real app in Chrome against a local Supabase (49 checks, including sign-in, forced password change and password reset). See the top of the file for how to run it.
 
 ## Not in this version (on purpose)
 
