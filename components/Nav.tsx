@@ -1,8 +1,9 @@
 import Link from 'next/link'
-import { SCREENS, type Rep } from '@/lib/auth'
+import { PERFORMANCE, SCREENS, type Rep } from '@/lib/auth'
 
 export default function Nav({ rep, active }: { rep: Rep; active?: string }) {
   const links = SCREENS.filter((s) => rep.roles.includes(s.role)).map((s) => ({ href: s.href, label: s.label }))
+  links.push(PERFORMANCE)
   if (rep.roles.includes('manager')) links.push({ href: '/admin', label: 'Admin' })
   return (
     <header className="nav">

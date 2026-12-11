@@ -430,4 +430,38 @@ reset role;
 select assert_eq('A triager''s lead carries the triager on the call',
   (select r.name from closer_calls c join reps r on r.id = c.triager_id where c.prospect_name = 'Tara Triaged'), 'Tia Triager');
 
+-- ---------------------------------------------------------------------------
+-- Individual performance
+-- ---------------------------------------------------------------------------
+select login('sam@example.com');
+set role authenticated;
+select expect_error('Pickups cannot be more than dials',
+  $$update setter_eod set pickups = 500 where report_date = team_today()$$);
+update setter_eod set pickups = 20, quality_convos = 8 where report_date = team_today();
+select assert_eq('Setter sees their own day: dials, pickups, quality conversations, booked',
+  (select dials || '/' || pickups || '/' || quality_convos || '/' || sets_booked from perf_daily(current_rep_id(), team_today(), team_today())),
+  '80/20/8/2');
+select assert_eq('Setter sees what closers reported on the calls they sent (3 reported, 1 DQ)',
+  (select sum(s_reported) || '/' || sum(s_dq) from perf_daily(current_rep_id(), team_today() - 400, team_today()) where day = team_today()),
+  '3/1');
+select assert_eq('One row per day, empty days included',
+  (select count(*) from perf_daily(current_rep_id(), team_today() - 6, team_today())), 7::bigint);
+select expect_error('A rep cannot open someone else''s performance',
+  $$select * from perf_daily((select id from reps where email = 'sid@example.com'), team_today(), team_today())$$);
+select assert_eq('Anyone signed in can see team totals for the averages',
+  (select count(*) from perf_daily(null, team_today(), team_today())), 1::bigint);
+select expect_error('Sources report is managers only', $$select * from perf_sources(team_today(), team_today())$$);
+
+select login('cara@example.com');
+select assert_eq('Closer sees who sent their DQs',
+  (select sender_name || ':' || dqs from perf_senders(current_rep_id(), team_today(), team_today()) where sender_role = 'setter' and dqs > 0 order by dqs desc, sender_name limit 1),
+  'Sam Setter:1');
+
+select login('maya@example.com');
+select assert_eq('Manager can open anyone''s performance',
+  (select sum(dials) from perf_daily((select id from reps where email = 'sam@example.com'), team_today(), team_today())), 80::numeric);
+select assert_eq('Sources: Webinar has 1 lead and 1 DQ',
+  (select leads || '/' || dqs from perf_sources(team_today(), team_today()) where source_name = 'Webinar'), '1/1');
+reset role;
+
 \echo 'All acceptance tests passed.'

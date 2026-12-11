@@ -86,7 +86,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('sam@example.com', true)
   ok(page.url().includes('/setter'), 'Setter lands on Setter EOD')
-  await page.fill('input[name=dials]', '310'); await page.click('button:has-text("Submit EOD")')
+  await page.fill('input[name=dials]', '310'); await page.fill('input[name=pickups]', '60'); await page.fill('input[name=quality_convos]', '20'); await page.click('button:has-text("Submit EOD")')
   await page.waitForURL(/ok=1/)
   await page.fill('input[name=dials]', '300'); await page.click('button:has-text("Update EOD")')
   await page.waitForURL(/ok=1/)
@@ -212,7 +212,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 // Leads: a setter books a lead, the closer finds it waiting, a follow-up carries it forward
 {
   const page = await login('tia@example.com', true)
-  await page.fill('input[name=dials]', '40'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
+  await page.fill('input[name=dials]', '40'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=quality_convos]', '4'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   const addLead = async (name, source, intent, closer) => {
     await page.fill('input[name=lead_name]', name)
     await page.selectOption('select[name=source_id]', { label: source })
@@ -232,6 +232,13 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.waitForLoadState('networkidle')
   ok(await page.locator('.leads li').count() === 1, 'Setter can remove a lead added by mistake')
   await shot(page, '30-setter-leads')
+}
+{
+  const page = await login('tia@example.com', true)
+  await page.goto(`${BASE}/performance`)
+  ok(await page.locator('h1:text("My performance")').count() === 1 && await page.locator('select[name=rep]').count() === 0, 'A rep sees only their own performance')
+  await page.goto(`${BASE}/performance?rep=anything`)
+  ok(await page.locator('h1:text("My performance")').count() === 1, 'A rep cannot open someone else\'s performance')
 }
 {
   const page = await login('cole@example.com', true)
@@ -260,6 +267,21 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(await row.count() === 1 && (await row.textContent()).includes('Webinar') && (await row.textContent()).includes('Tia Triager'),
     'Manager sees the lead with its source and who booked it')
   await shot(page, '33-leads')
+  ok((await page.locator('.sources tbody tr:has-text("Webinar")').textContent()).includes('Webinar1'), 'Leads screen breaks results down by source')
+  await page.goto(`${BASE}/performance`)
+  await page.selectOption('select[name=rep]', { label: 'Tia Triager' }); await Promise.all([page.waitForNavigation(), page.click('button:has-text("Show")')])
+  const stat = async (section, label) => (await page.locator(`section:has(h2:text-is("${section}")) .tile:has(span:text-is("${label}")) strong`).textContent())
+  ok(await stat('As a setter', 'Dials') === '40' && await stat('As a setter', 'Pickup rate') === '25.0%' && await stat('As a setter', 'Quality conversation rate') === '40.0%',
+    'Performance: setter dials, pickup rate and quality conversation rate')
+  ok(await stat('As a setter', 'Calls booked') === '1', 'Performance: calls booked comes from leads')
+  ok(await page.locator('figure.chart:has-text("Dials") svg .bar path').count() === 1, 'Performance: dials are drawn as a bar graph')
+  ok(await page.locator('h2:text-is("As a triager")').count() === 1, 'Performance: a person with two roles gets a section for each')
+  await shot(page, '34-performance-setter')
+  await page.selectOption('select[name=rep]', { label: 'Cara Closer' }); await Promise.all([page.waitForNavigation(), page.click('button:has-text("Show")')])
+  ok(await stat('As a closer', 'Cash collected') === '$6,000', 'Performance: closer cash collected')
+  const sender = page.locator('tbody tr:has-text("Sid Setter")')
+  ok((await sender.textContent()).includes('50.0%'), 'Performance: closer sees which setter sent their DQs')
+  await shot(page, '35-performance-closer')
   await page.goto(`${BASE}/admin`)
   const add = page.locator('form:has(input[placeholder="New lead source"])')
   await add.locator('input[name=name]').fill('YouTube')

@@ -3,6 +3,7 @@ import { getToday, requireRep } from '@/lib/auth'
 import { addDays, isDate, prettyDate } from '@/lib/dates'
 import { intentLabel } from '@/lib/leads'
 import { outcomeLabel } from '@/lib/outcomes'
+import { money, num, pct } from '@/lib/format'
 import Nav from '@/components/Nav'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -33,11 +34,13 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
   if (sp.closer) query = query.eq('closer_id', sp.closer)
   if (search) query = query.ilike('name', `%${search.replace(/[%_\\]/g, '\\$&')}%`)
 
-  const [{ data, error }, { data: sources }, { data: reps }] = await Promise.all([
+  const [{ data, error }, { data: sources }, { data: reps }, { data: bySource }] = await Promise.all([
     query,
     supabase.from('lead_sources').select('id, name').order('sort').order('name'),
     supabase.from('reps').select('id, name, roles').order('name'),
+    supabase.rpc('perf_sources', { p_from: from, p_to: to }),
   ])
+  const rate = (a: number, b: number) => (Number(b) > 0 ? pct(Number(a) / Number(b)) : '–')
   const leads = (data ?? []) as Row[]
   const bookers = (reps ?? []).filter((r: Row) => r.roles.includes('setter') || r.roles.includes('triager'))
   const closers = (reps ?? []).filter((r: Row) => r.roles.includes('closer'))
@@ -95,6 +98,33 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
           <button className="small-btn">Show</button>
         </form>
         {error && <p className="flash err">{error.message}</p>}
+        {(bySource ?? []).length > 0 && (
+          <>
+            <h2>By source · leads booked {prettyDate(from)} to {prettyDate(to)}</h2>
+            <div className="scroll sources">
+              <table>
+                <thead>
+                  <tr><th>Source</th><th>Leads</th><th>Reported</th><th>Show rate</th><th>DQ rate</th><th>Closes</th><th>Close rate</th><th>Cash</th></tr>
+                </thead>
+                <tbody>
+                  {(bySource as Row[]).map((s) => (
+                    <tr key={s.source_id}>
+                      <td>{s.source_name}</td>
+                      <td>{num(s.leads)}</td>
+                      <td>{num(s.reported)}</td>
+                      <td>{rate(s.showed, s.reported)}</td>
+                      <td>{rate(s.dqs, s.reported)}</td>
+                      <td>{num(s.closes)}</td>
+                      <td>{rate(s.closes, s.showed)}</td>
+                      <td>{money(s.cash)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <h2>All leads</h2>
+          </>
+        )}
         {leads.length === 0 ? (
           <p className="muted">No leads match. Setters and triagers add them on their EOD screens.</p>
         ) : (
