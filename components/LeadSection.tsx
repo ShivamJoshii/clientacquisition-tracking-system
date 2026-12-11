@@ -55,13 +55,16 @@ export default async function LeadSection({ supabase, repId, role, date }: Props
           ))}
         </ul>
       )}
-      <form action={addLead} className="card stack" key={`${date}-${rows.length}`}>
+      <form action={addLead} className="card stack" id="add-lead" key={`${date}-${rows.length}`}>
         <h3>Add a lead</h3>
         <input type="hidden" name="role" value={role} />
         <input type="hidden" name="date" value={date} />
         <label>
           Lead name
-          <input name="lead_name" required maxLength={200} autoComplete="off" />
+          <span className="clearable">
+            <input name="lead_name" required maxLength={200} autoComplete="off" />
+            <button type="button" data-clear aria-label="Clear lead name" tabIndex={-1}>×</button>
+          </span>
         </label>
         <label>
           Source

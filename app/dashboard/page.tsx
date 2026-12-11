@@ -39,6 +39,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     ])
     loadError = error?.message
     const missing = (status ?? []).filter((s: Row) => s.status === 'Missing')
+    const submitted = [...new Map((status ?? []).filter((s: Row) => s.status === 'Submitted').map((s: Row) => [s.rep_id, s])).values()] as Row[]
     const tiles = o
       ? [
           ['Dials', num(o.dials)],
@@ -75,12 +76,22 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <h2>
           Who has submitted · {prettyDate(statusDate)}
           {missing.length > 0 && <span className="tag no_show">{missing.length} missing</span>}
+          {submitted.length > 0 && (
+            <span className="avatars" aria-label={`${submitted.length} submitted: ${submitted.map((s) => s.rep_name).join(', ')}`}>
+              {submitted.slice(0, 5).map((s, i) => (
+                <span key={s.rep_id} className="avatar" title={s.rep_name} style={{ '--i': i } as React.CSSProperties}>
+                  {String(s.rep_name).split(/\s+/).map((w: string) => w[0]).slice(0, 2).join('').toUpperCase()}
+                </span>
+              ))}
+              {submitted.length > 5 && <span className="avatar more">+{submitted.length - 5}</span>}
+            </span>
+          )}
         </h2>
         <p className="muted small">
           Cut-off {settings.cutoff_time.slice(0, 5)} ({settings.time_zone}). Before the cut-off, anyone who has not
           reported shows as Not yet.
         </p>
-        <table>
+        <div className="scroll"><table>
           <thead>
             <tr>
               <th>Rep</th>
@@ -103,7 +114,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </>
     )
   }

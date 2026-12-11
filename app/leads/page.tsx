@@ -93,7 +93,10 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
           </label>
           <label>
             Lead name
-            <input name="q" defaultValue={search} placeholder="Search" />
+            <span className="clearable">
+              <input name="q" defaultValue={search} placeholder="Search" />
+              <button type="button" data-clear aria-label="Clear search" tabIndex={-1}>×</button>
+            </span>
           </label>
           <button className="small-btn">Show</button>
         </form>

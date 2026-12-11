@@ -15,13 +15,25 @@ const PUBLISHABLE = process.env.SUPABASE_PUBLISHABLE_KEY
 const TEMP = 'Temp-pass-123', MINE = 'My-own-pass-456'
 
 async function signIn(email, password, mobile = false) {
-  const ctx = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 } } : { viewport: { width: 1280, height: 900 } })
+  const ctx = await browser.newContext({ reducedMotion: process.env.MOTION ? 'no-preference' : 'reduce', viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } })
   const page = await ctx.newPage()
+  // Screens with a skeleton loader stream in, so wait for the real content (and any redirect) to land.
+  const settle = async () => {
+    for (let i = 0, last = ''; i < 5 && last !== page.url(); i++) {
+      last = page.url()
+      await page.waitForLoadState('networkidle')
+      await page.waitForFunction(() => !document.querySelector('main[aria-busy]'))
+      await sleep(250)
+    }
+  }
+  const goto = page.goto.bind(page)
+  page.goto = async (...args) => { const r = await goto(...args); await settle(); return r }
+  page.settle = settle
   await page.goto(`${BASE}/login`)
   await page.fill('input[name=email]', email)
   await page.fill('input[name=password]', password)
   await Promise.all([page.waitForNavigation(), page.click('button')])
-  await page.waitForLoadState('networkidle')
+  await settle()
   return page
 }
 
@@ -33,7 +45,7 @@ async function login(email, mobile = false) {
     await page.fill('input[name=password]', MINE)
     await page.fill('input[name=confirm]', MINE)
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save password")')])
-    await page.waitForLoadState('networkidle')
+    await page.settle()
   }
   return page
 }
@@ -206,7 +218,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await Promise.all([page.waitForNavigation(), resetForm.locator('button').click()])
   ok((await page.locator('.flash.ok').textContent()).includes('Temporary password set for Sam Setter'), 'Manager reset a forgotten password')
   await page.goto(`${BASE}/dashboard`)
-  await page.click('text=Sam Setter'); await page.waitForURL(/\/dashboard\/rep\//); await shot(page, '21-rep-detail')
+  await page.click('text=Sam Setter'); await page.waitForURL(/\/dashboard\/rep\//); await page.settle(); await shot(page, '21-rep-detail')
   ok(await page.locator('h3:text("Last 7 days")').count() === 1, 'Rep page shows 7-day and 30-day views')
 }
 // Leads: a setter books a lead, the closer finds it waiting, a follow-up carries it forward
@@ -262,7 +274,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const page = await login('maya@example.com')
   const tile = async (label) => (await page.locator(`.tile:has(span:text-is("${label}")) strong`).textContent())
   ok(await tile('Sets booked') === '1', 'Sets booked is counted from leads')
-  await page.click('.nav a:has-text("Leads")'); await page.waitForURL(/\/leads/)
+  await page.click('.nav a:has-text("Leads")'); await page.waitForURL(/\/leads/); await page.settle()
   const row = page.locator('tbody tr:has-text("Lena Lead")')
   ok(await row.count() === 1 && (await row.textContent()).includes('Webinar') && (await row.textContent()).includes('Tia Triager'),
     'Manager sees the lead with its source and who booked it')

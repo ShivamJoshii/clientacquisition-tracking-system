@@ -77,9 +77,9 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
           <div className="card stack needs">
             <h3>Needs an outcome <span className="tag pending">{overdue!.length}</span></h3>
             <p className="muted small">These calls were booked for an earlier day and have no result yet.</p>
-            <ul className="calls">
-              {overdue!.map((c) => (
-                <li key={c.id}>
+            <ul className="calls card-stack">
+              {overdue!.map((c, i) => (
+                <li key={c.id} style={{ '--i': i } as React.CSSProperties}>
                   <Link href={`/calls/${c.id}`}>
                     <strong>{c.prospect_name}</strong>
                     <span className="tag pending">{prettyDate(c.report_date)}</span>
