@@ -85,9 +85,63 @@ const FIELD: Record<string, string> = {
   setter_id: 'Setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality',
   must_change_password: 'Must change password', roles: 'Roles', outcome: 'Outcome', cash_collected: 'Cash',
   prospect_name: 'Prospect', report_date: 'Date', sets_booked: 'Sets', calls_on_calendar: 'On calendar',
-  calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ',
+  calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ', source_id: 'Source', dq_reason_id: 'DQ reason',
+  next_call_date: 'Next call', call_date: 'Call date', booked_on: 'Booked on', booked_by: 'Booked by', lead_id: 'Lead',
 }
 const label = (f: string) => FIELD[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ')
+
+const LISTS = { lead_sources: 'Lead source', dq_reasons: 'DQ reason' } as const
+const listTable = (formData: FormData) => (formData.get('list') === 'dq_reasons' ? 'dq_reasons' : 'lead_sources')
+
+async function addListItem(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const table = listTable(formData)
+  const name = String(formData.get('name') ?? '').trim()
+  if (!name) back({ error: 'Enter a name.' })
+  const { error } = await supabase.from(table).insert({ name, sort: 50 })
+  back(error ? { error: error.code === '23505' ? `"${name}" is already on the list.` : error.message } : { ok: `${LISTS[table]} added: ${name}.` })
+}
+
+async function updateListItem(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const table = listTable(formData)
+  const name = String(formData.get('name') ?? '').trim()
+  if (!name) back({ error: 'Enter a name.' })
+  const { error } = await supabase
+    .from(table)
+    .update({ name, active: formData.get('active') === 'on' })
+    .eq('id', String(formData.get('id')))
+  back(error ? { error: error.message } : { ok: `${LISTS[table]} saved.` })
+}
+
+function PickList({ list, title, hint, items }: { list: keyof typeof LISTS; title: string; hint: string; items: Row[] }) {
+  return (
+    <>
+      <h2>{title}</h2>
+      <p className="muted small">{hint}</p>
+      <div className="card stack">
+        {items.map((it) => (
+          <form action={updateListItem} className="inline" key={it.id}>
+            <input type="hidden" name="list" value={list} />
+            <input type="hidden" name="id" value={it.id} />
+            <input name="name" defaultValue={it.name} required maxLength={80} style={{ flex: 1 }} aria-label={`${LISTS[list]} name`} />
+            <label className="check">
+              <input type="checkbox" name="active" defaultChecked={it.active} /> Active
+            </label>
+            <button className="small-btn">Save</button>
+          </form>
+        ))}
+        <form action={addListItem} className="inline">
+          <input type="hidden" name="list" value={list} />
+          <input name="name" required maxLength={80} placeholder={`New ${LISTS[list].toLowerCase()}`} style={{ flex: 1 }} aria-label={`New ${LISTS[list].toLowerCase()}`} />
+          <button className="small-btn">Add</button>
+        </form>
+      </div>
+    </>
+  )
+}
 
 async function saveWebhook(formData: FormData) {
   'use server'
@@ -133,19 +187,22 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
   const sp = await searchParams
   const { supabase, rep: me } = await requireRep('manager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
-  const [{ data: reps }, { data: unassigned }, { data: history }, { data: alert }] = await Promise.all([
+  const [{ data: reps }, { data: unassigned }, { data: history }, { data: alert }, { data: sources }, { data: reasons }] = await Promise.all([
     supabase.from('reps').select('id, name, email, roles, active, must_change_password').order('active', { ascending: false }).order('name'),
     supabase
       .from('closer_calls')
       .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome')
       .or('setter_id.is.null,triager_id.is.null')
+      .is('lead_id', null)
       .gte('report_date', addDays(today, -29))
       .order('report_date', { ascending: false })
       .limit(100),
     supabase.from('edit_history').select('*').order('changed_at', { ascending: false }).limit(50),
     supabase.rpc('discord_alert_status').maybeSingle<{ configured: boolean; last_sent: string | null; last_missed: number | null }>(),
+    supabase.from('lead_sources').select('id, name, active').order('sort').order('name'),
+    supabase.from('dq_reasons').select('id, name, active').order('sort').order('name'),
   ])
-  const names = new Map((reps ?? []).map((r: Row) => [r.id, r.name]))
+  const names = new Map([...(reps ?? []), ...(sources ?? []), ...(reasons ?? [])].map((r: Row) => [r.id, r.name]))
   let loginEmails: Set<string> | null = null
   try {
     loginEmails = new Set((await listLogins(adminClient())).map((u) => (u.email ?? '').toLowerCase()))
@@ -292,6 +349,11 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
           <p className="muted">Every call in the last 30 days has a setter and a triager.</p>
         )}
         <p className="muted small">Some calls really have no triager; leave those as No triager. To correct a call that already has both, open the closer from the dashboard.</p>
+
+        <PickList list="lead_sources" title="Lead sources" items={sources ?? []}
+          hint="Setters and triagers pick one of these for every lead. Untick Active to retire a source without losing its history." />
+        <PickList list="dq_reasons" title="DQ reasons" items={reasons ?? []}
+          hint="Closers pick one of these when they mark a call Disqualified." />
 
         <h2>Team settings</h2>
         <form action={saveSettings} className="card row-form settings">

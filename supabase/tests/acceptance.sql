@@ -29,6 +29,9 @@ create function public.login(email text) returns void language sql as $$
     json_build_object('sub', md5(email)::uuid, 'email', email, 'role', 'authenticated')::text, false) $$;
 grant execute on function public.login(text) to authenticated;
 
+-- The original tests type booked counts by hand, as before leads existed.
+update settings set leads_since = '2999-01-01' where id;
+
 -- Rep list
 insert into reps (name, email, roles) values
   ('Maya Manager', 'maya@example.com', '{manager}'),
@@ -77,9 +80,10 @@ reset role;
 -- Test 2: closer logs three calls. Closed Won + No-Show for setter A (Sam), Disqualified for setter B (Sid).
 select login('cara@example.com');
 set role authenticated;
-insert into closer_calls (closer_id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, quality)
+insert into closer_calls (closer_id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, dq_reason_id)
 select current_rep_id(), team_today(), v.p, (select id from reps where email = v.s),
-  (select id from reps where email = v.t), v.o, v.c, v.q
+  (select id from reps where email = v.t), v.o, v.c, v.q,
+  case when v.o = 'disqualified' then (select id from dq_reasons where name = 'Wrong fit') end
 from (values
   ('Pat Prospect', 'sam@example.com', 'tia@example.com', 'closed_won', 5000.00, 5),
   ('Ned Noshow',   'sam@example.com', 'tia@example.com', 'no_show',    999.00, 3),  -- cash and rating ignored: no call happened
@@ -327,5 +331,103 @@ select assert_eq('Other reps keep their flag', (select must_change_password from
 with u as (update reps set must_change_password = false where email = 'sid@example.com' returning 1)
 select assert_eq('Rep cannot clear another rep''s flag by editing reps directly', (select count(*) from u), 0::bigint);
 reset role;
+
+-- ---------------------------------------------------------------------------
+-- Leads
+-- ---------------------------------------------------------------------------
+update settings set leads_since = team_today() - 1 where id;
+update reps set active = true where email = 'sam@example.com';
+delete from setter_eod where report_date >= team_today() - 1;
+delete from triager_eod where report_date >= team_today() - 1;
+
+select login('sam@example.com');
+set role authenticated;
+insert into leads (name, source_id, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date)
+select v.n, (select id from lead_sources where name = v.src), v.i, '$5k available', current_rep_id(), 'setter',
+  (select id from reps where email = 'cara@example.com'), team_today(), team_today() + v.d
+from (values ('Lena Lead', 'Webinar', 'high', 0), ('Leo Later', 'Meta ads', 'low', 3)) v(n, src, i, d);
+select assert_eq('Setter sees the leads they booked', (select count(*) from leads), 2::bigint);
+select expect_error('A lead needs a source',
+  $$insert into leads (name, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date) select 'X', 'high', 'y', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com'$$);
+select expect_error('A lead needs finances',
+  $$insert into leads (name, source_id, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date) select 'X', (select id from lead_sources limit 1), 'high', ' ', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com'$$);
+select expect_error('A setter cannot book a lead as a triager',
+  $$insert into leads (name, source_id, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date) select 'X', (select id from lead_sources limit 1), 'high', 'y', current_rep_id(), 'triager', id, team_today(), team_today() from reps where email = 'cara@example.com'$$);
+select expect_error('A lead cannot be booked under someone else''s name',
+  $$insert into leads (name, source_id, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date) select 'X', (select id from lead_sources limit 1), 'high', 'y', (select id from reps where email = 'sid@example.com'), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com'$$);
+select expect_error('The closer on a lead must be a closer',
+  $$insert into leads (name, source_id, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date) select 'X', (select id from lead_sources limit 1), 'high', 'y', current_rep_id(), 'setter', current_rep_id(), team_today(), team_today()$$);
+select expect_error('Setter cannot add a lead source',
+  $$insert into lead_sources (name) values ('Made up')$$);
+
+-- Booked count comes from leads, whatever number is typed.
+insert into setter_eod (rep_id, report_date, dials, sets_booked) values (current_rep_id(), team_today(), 80, 99);
+select assert_eq('Sets booked is counted from leads', (select sets_booked from setter_eod where report_date = team_today()), 2);
+insert into leads (name, source_id, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Lou Late', (select id from lead_sources where name = 'Referral'), 'medium', 'Unknown', current_rep_id(), 'setter',
+  (select id from reps where email = 'cole@example.com'), team_today(), team_today();
+select assert_eq('A lead added after the EOD refreshes the count', (select sets_booked from setter_eod where report_date = team_today()), 3);
+delete from leads where name = 'Lou Late';
+select assert_eq('Deleting an unreported lead refreshes the count', (select sets_booked from setter_eod where report_date = team_today()), 2);
+
+select login('sid@example.com');
+select assert_eq('Another setter sees none of those leads', (select count(*) from leads), 0::bigint);
+
+-- The closer finds the leads waiting as pending calls.
+select login('cara@example.com');
+select assert_eq('Closer sees leads booked with them', (select count(*) from leads), 2::bigint);
+select assert_eq('Booking created a pending call for today',
+  (select count(*) from closer_calls where lead_id is not null and outcome is null and report_date = team_today()), 1::bigint);
+select assert_eq('The pending call carries the setter',
+  (select r.name from closer_calls c join reps r on r.id = c.setter_id where c.prospect_name = 'Lena Lead'), 'Sam Setter');
+select assert_eq('A call booked for later sits on its date',
+  (select report_date from closer_calls where prospect_name = 'Leo Later'), team_today() + 3);
+select expect_error('A future call cannot get an outcome yet',
+  $$update closer_calls set outcome = 'no_show' where prospect_name = 'Leo Later'$$);
+select expect_error('A DQ needs a reason',
+  $$update closer_calls set outcome = 'disqualified', quality = 1 where prospect_name = 'Lena Lead'$$);
+select expect_error('A follow-up needs a date',
+  $$update closer_calls set outcome = 'follow_up_scheduled', quality = 4 where prospect_name = 'Lena Lead'$$);
+update closer_calls set outcome = 'follow_up_scheduled', quality = 4, next_call_date = team_today() + 2
+  where prospect_name = 'Lena Lead' and follow_up_of is null;
+select assert_eq('A follow-up puts the next call on the closer''s list',
+  (select report_date from closer_calls where prospect_name = 'Lena Lead' and follow_up_of is not null), team_today() + 2);
+update closer_calls set next_call_date = team_today() + 5 where prospect_name = 'Lena Lead' and follow_up_of is null;
+select assert_eq('Changing the follow-up date moves the next call, without a duplicate',
+  (select string_agg(report_date::text, ',') from closer_calls where prospect_name = 'Lena Lead' and follow_up_of is not null),
+  (team_today() + 5)::text);
+update closer_calls set outcome = 'disqualified', quality = 2, dq_reason_id = (select id from dq_reasons where name = 'No money')
+  where prospect_name = 'Lena Lead' and follow_up_of is null;
+select assert_eq('Changing the outcome away from follow-up removes the pending next call',
+  (select count(*) from closer_calls where prospect_name = 'Lena Lead'), 1::bigint);
+select assert_eq('Follow-up date is cleared on a DQ',
+  (select next_call_date from closer_calls where prospect_name = 'Lena Lead'), null::date);
+with u as (update leads set intent = 'low' where name = 'Lena Lead' returning 1)
+select assert_eq('Closer cannot edit a lead', (select count(*) from u), 0::bigint);
+
+select login('sam@example.com');
+select expect_error('A lead with a reported call cannot be deleted', $$delete from leads where name = 'Lena Lead'$$);
+select expect_error('A lead with a reported call cannot move to another date',
+  $$update leads set call_date = team_today() + 1 where name = 'Lena Lead'$$);
+update leads set name = 'Leo Laterson', call_date = team_today() + 4 where name = 'Leo Later';
+reset role;
+select assert_eq('Editing a lead keeps its pending call in step',
+  (select report_date from closer_calls where prospect_name = 'Leo Laterson'), team_today() + 4);
+select assert_eq('Lead edits are in the history',
+  (select count(*) from edit_history where table_name = 'leads' and action = 'update'), 1::bigint);
+
+-- Triager: pushed to closer is counted from leads too.
+select login('tia@example.com');
+set role authenticated;
+insert into leads (name, source_id, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Tara Triaged', (select id from lead_sources where name = 'Organic'), 'high', '$10k', current_rep_id(), 'triager',
+  (select id from reps where email = 'cole@example.com'), team_today(), team_today();
+insert into triager_eod (rep_id, report_date, calls_on_calendar, calls_held, pushed_to_closer, dq)
+  values (current_rep_id(), team_today(), 5, 4, 0, 1);
+select assert_eq('Pushed to closer is counted from leads',
+  (select pushed_to_closer from triager_eod where report_date = team_today()), 1);
+reset role;
+select assert_eq('A triager''s lead carries the triager on the call',
+  (select r.name from closer_calls c join reps r on r.id = c.triager_id where c.prospect_name = 'Tara Triaged'), 'Tia Triager');
 
 \echo 'All acceptance tests passed.'

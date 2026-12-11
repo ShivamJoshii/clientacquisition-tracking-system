@@ -81,3 +81,13 @@ dd { margin: 0; font-weight: 600; font-size: 1.05rem; }
 .roles { display: flex; flex-wrap: wrap; gap: .2rem .7rem; }
 .roles .check { font-size: .85rem; }
 th.group { text-align: center; border-left: 1px solid var(--line); }
+.lead { display: grid; grid-template-columns: 1fr auto; gap: .15rem .5rem; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.lead .small { grid-column: 1; }
+.lead form { grid-column: 2; grid-row: 2; align-self: end; }
+.leads { margin-bottom: .75rem; }
+.tag.intent-high { background: var(--ok-bg); color: var(--ok); }
+.tag.intent-low { background: var(--err-bg); color: var(--err); }
+.lead-info { margin-bottom: 1rem; }
+.lead-info p { margin: .5rem 0 0; }
+.needs { margin-bottom: 1rem; border-color: #f0d58a; }
+.filters-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem; align-items: end; margin-bottom: 1rem; }

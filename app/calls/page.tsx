@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getSettings, getToday, requireRep } from '@/lib/auth'
 import { dateField, q } from '@/lib/form'
-import { isDate, prettyDate } from '@/lib/dates'
+import { addDays, isDate, prettyDate } from '@/lib/dates'
 import { readCall, readSetter, readTriager } from '@/lib/calls'
 import { outcomeLabel } from '@/lib/outcomes'
 import { money, time } from '@/lib/format'
@@ -16,7 +16,7 @@ async function addCall(formData: FormData) {
   'use server'
   const { supabase, rep } = await requireRep('closer')
   const today = await getToday()
-  const date = dateField(formData, 'date', today) ?? today
+  const date = dateField(formData, 'date', addDays(today, 365)) ?? today
   const parsed = readCall(formData)
   if (parsed.error) redirect(`/calls?${q({ date, error: parsed.error })}`)
   const { error } = await supabase.from('closer_calls').insert({
@@ -44,19 +44,26 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
   const sp = await searchParams
   const { supabase, rep } = await requireRep('closer')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
-  const date = isDate(sp.date) && sp.date <= today ? sp.date : today
+  const horizon = addDays(today, 365)
+  const date = isDate(sp.date) && sp.date <= horizon ? sp.date : today
 
-  const [{ data: calls }, { data: eod }, { data: setters }, { data: triagers }] = await Promise.all([
+  const [{ data: calls }, { data: eod }, { data: setters }, { data: triagers }, { data: reasons }, { data: overdue }, { count: upcoming }] = await Promise.all([
     supabase
       .from('closer_calls')
-      .select('id, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, notes, submitted_at')
+      .select('id, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, notes, submitted_at, lead_id')
       .eq('closer_id', rep.id)
       .eq('report_date', date)
       .order('submitted_at'),
     supabase.from('closer_eod').select('confirmed_at').eq('closer_id', rep.id).eq('report_date', date).maybeSingle(),
     supabase.from('reps').select('id, name').contains('roles', ['setter']).eq('active', true).order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['triager']).eq('active', true).order('name'),
+    supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
+    supabase.from('closer_calls').select('id, prospect_name, report_date').eq('closer_id', rep.id).is('outcome', null)
+      .lt('report_date', today).order('report_date').limit(50),
+    supabase.from('closer_calls').select('id', { count: 'exact', head: true }).eq('closer_id', rep.id).is('outcome', null)
+      .gt('report_date', today),
   ])
+  const pendingToday = (calls ?? []).filter((c) => !c.outcome).length
   const setterName = (id: string | null) => setters?.find((s) => s.id === id)?.name ?? 'Unassigned'
   const triagerName = (id: string | null) => triagers?.find((s) => s.id === id)?.name
 
@@ -66,12 +73,28 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
       <main className="narrow">
         <h1>My calls</h1>
         <Flash ok={sp.ok} error={sp.error} />
+        {(overdue ?? []).length > 0 && (
+          <div className="card stack needs">
+            <h3>Needs an outcome <span className="tag pending">{overdue!.length}</span></h3>
+            <p className="muted small">These calls were booked for an earlier day and have no result yet.</p>
+            <ul className="calls">
+              {overdue!.map((c) => (
+                <li key={c.id}>
+                  <Link href={`/calls/${c.id}`}>
+                    <strong>{c.prospect_name}</strong>
+                    <span className="tag pending">{prettyDate(c.report_date)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="card stack">
           <Suspense>
-            <DatePicker value={date} max={today} label="Day" />
+            <DatePicker value={date} max={horizon} label="Day" />
           </Suspense>
           {(calls ?? []).length === 0 ? (
-            <p className="muted">No calls logged for {prettyDate(date)}.</p>
+            <p className="muted">No calls booked or logged for {prettyDate(date)}.</p>
           ) : (
             <ul className="calls">
               {calls!.map((c) => (
@@ -90,13 +113,19 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
               ))}
             </ul>
           )}
+          {!!upcoming && <p className="muted small">{upcoming} booked for later days.</p>}
           {eod ? (
             <p className="flash ok">
               EOD confirmed for {prettyDate(date)} at {time(eod.confirmed_at, settings.time_zone)}.
             </p>
+          ) : date > today ? (
+            <p className="muted small">These calls are booked for a later day. Record outcomes once they happen.</p>
           ) : (
             <form action={confirmEod}>
               <input type="hidden" name="date" value={date} />
+              {pendingToday > 0 && (
+                <p className="muted small">{pendingToday} of these still need an outcome. Tap a call to record what happened.</p>
+              )}
               <button className="secondary">
                 Confirm EOD for {prettyDate(date)}
                 {(calls ?? []).length === 0 && ' (no calls today)'}
@@ -105,8 +134,8 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
           )}
         </div>
 
-        <h2>Add a call</h2>
-        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
+        <h2>Add a call that is not on the list</h2>
+        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} reasons={reasons ?? []} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
       </main>
     </>
   )

@@ -6,6 +6,7 @@ import { isDate, prettyDate } from '@/lib/dates'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import DatePicker from '@/components/DatePicker'
+import LeadSection from '@/components/LeadSection'
 
 async function save(formData: FormData) {
   'use server'
@@ -13,14 +14,13 @@ async function save(formData: FormData) {
   const today = await getToday()
   const date = dateField(formData, 'date', today)
   const dials = count(formData, 'dials')
-  const sets = count(formData, 'sets_booked')
-  if (!date || dials === null || sets === null) {
-    redirect(`/setter?${q({ date: date ?? today, error: 'Enter whole numbers for dials and sets.' })}`)
+  if (!date || dials === null) {
+    redirect(`/setter?${q({ date: date ?? today, error: 'Enter a whole number for dials.' })}`)
   }
   const { error } = await supabase
     .from('setter_eod')
     .upsert(
-      { rep_id: rep.id, report_date: date, dials, sets_booked: sets, submitted_at: new Date().toISOString() },
+      { rep_id: rep.id, report_date: date, dials, submitted_at: new Date().toISOString() },
       { onConflict: 'rep_id,report_date' },
     )
   redirect(`/setter?${q(error ? { date, error: error.message } : { date, ok: '1' })}`)
@@ -46,7 +46,7 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
         <p className="muted">
           {prettyDate(date)} · {entry ? 'Already submitted. Saving again updates it.' : 'Not submitted yet.'}
         </p>
-        <Flash ok={sp.ok ? `Saved for ${prettyDate(date)}.` : undefined} error={sp.error} />
+        <Flash ok={sp.ok === '1' ? `Saved for ${prettyDate(date)}.` : sp.ok} error={sp.error} />
         <form action={save} className="card stack" key={date}>
           <label>
             Setter
@@ -60,12 +60,10 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
             Dials
             <input name="dials" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.dials ?? ''} />
           </label>
-          <label>
-            Sets booked
-            <input name="sets_booked" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.sets_booked ?? ''} />
-          </label>
+          <p className="muted small">Sets booked is counted from the leads you add below.</p>
           <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
         </form>
+        <LeadSection supabase={supabase} repId={rep.id} role="setter" date={date} />
       </main>
     </>
   )

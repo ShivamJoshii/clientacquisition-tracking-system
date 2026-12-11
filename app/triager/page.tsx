@@ -6,11 +6,11 @@ import { isDate, prettyDate } from '@/lib/dates'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import DatePicker from '@/components/DatePicker'
+import LeadSection from '@/components/LeadSection'
 
 const FIELDS = [
   { name: 'calls_on_calendar', label: 'Calls on calendar' },
   { name: 'calls_held', label: 'Calls held' },
-  { name: 'pushed_to_closer', label: 'Set / pushed to a closer' },
   { name: 'dq', label: 'DQ' },
 ] as const
 
@@ -23,7 +23,7 @@ async function save(formData: FormData) {
   const back = (p: Record<string, string>) => redirect(`/triager?${q({ date: date ?? today, ...p })}`)
   if (!date || Object.values(v).some((n) => n === null)) back({ error: 'Enter whole numbers in every field.' })
   if (v.calls_held! > v.calls_on_calendar!) back({ error: 'Calls held cannot be more than calls on calendar.' })
-  if (v.pushed_to_closer! + v.dq! > v.calls_held!) back({ error: 'Pushed plus DQ cannot be more than calls held.' })
+  if (v.dq! > v.calls_held!) back({ error: 'DQ cannot be more than calls held.' })
   const { error } = await supabase
     .from('triager_eod')
     .upsert({ rep_id: rep.id, report_date: date, ...v, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
@@ -50,7 +50,7 @@ export default async function TriagerEOD({ searchParams }: { searchParams: Promi
         <p className="muted">
           {prettyDate(date)} · {entry ? 'Already submitted. Saving again updates it.' : 'Not submitted yet.'}
         </p>
-        <Flash ok={sp.ok ? `Saved for ${prettyDate(date)}.` : undefined} error={sp.error} />
+        <Flash ok={sp.ok === '1' ? `Saved for ${prettyDate(date)}.` : sp.ok} error={sp.error} />
         <form action={save} className="card stack" key={date}>
           <label>
             Triager
@@ -74,9 +74,13 @@ export default async function TriagerEOD({ searchParams }: { searchParams: Promi
               />
             </label>
           ))}
-          <p className="muted small">No-shows are worked out for you: calls on calendar minus calls held.</p>
+          <p className="muted small">
+            No-shows are worked out for you: calls on calendar minus calls held. Pushed to a closer is counted from the
+            leads you add below.
+          </p>
           <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
         </form>
+        <LeadSection supabase={supabase} repId={rep.id} role="triager" date={date} />
       </main>
     </>
   )
