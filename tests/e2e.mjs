@@ -287,6 +287,15 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await add.locator('input[name=name]').fill('YouTube')
   await Promise.all([page.waitForNavigation(), add.locator('button').click()])
   ok((await page.locator('.flash.ok').textContent()).includes('Lead source added: YouTube'), 'Manager adds a lead source')
+  ok(await page.locator('.health li').count() >= 4 && (await page.locator('.health').textContent()).includes('No Discord ID for'), 'Admin shows system health and who cannot be tagged yet')
+  const idForm = page.locator('form.discord-id:has-text("Sid Setter")')
+  await idForm.locator('input[name=discord_user_id]').fill('not-a-number')
+  await Promise.all([page.waitForNavigation(), idForm.locator('button').click()])
+  ok((await page.locator('.flash.err').textContent()).includes('long number'), 'A Discord ID must be the numeric ID')
+  await page.locator('form.discord-id:has-text("Sid Setter") input[name=discord_user_id]').fill('123456789012345678')
+  await Promise.all([page.waitForNavigation(), page.locator('form.discord-id:has-text("Sid Setter") button').click()])
+  ok((await page.locator('.flash.ok').textContent()).includes('Discord ID saved'), 'Manager saves a Discord ID so the person gets tagged')
+  await shot(page, '36-admin-health')
 }
 // Reset password works and forces a new choice; the old one stops working
 {

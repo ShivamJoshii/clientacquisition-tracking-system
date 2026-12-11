@@ -464,4 +464,44 @@ select assert_eq('Sources: Webinar has 1 lead and 1 DQ',
   (select leads || '/' || dqs from perf_sources(team_today(), team_today()) where source_name = 'Webinar'), '1/1');
 reset role;
 
+-- ---------------------------------------------------------------------------
+-- Discord tags, early reminder, health
+-- ---------------------------------------------------------------------------
+truncate net.sent; delete from private.alert_log; delete from private.reminder_log;
+select expect_error('A Discord ID must be the numeric user ID', $$update reps set discord_user_id = '@sid' where email = 'sid@example.com'$$);
+update reps set discord_user_id = '111111111111111111' where email = 'sid@example.com';
+update reps set discord_user_id = '222222222222222222' where email = 'cara@example.com';
+-- 5 minutes before the cut-off: the early reminder goes out once
+update settings set cutoff_time = ((now() at time zone time_zone) + interval '5 minutes')::time, reminder_minutes = 30 where id;
+select private.send_missed_report_alert();
+select private.send_missed_report_alert();
+select assert_eq('One early reminder before the cut-off', (select count(*) from net.sent), 1::bigint);
+select assert_eq('Reminder tags the person with their Discord ID',
+  (select body->>'content' from net.sent) like '%<@111111111111111111> Sid Setter%', true);
+select assert_eq('Only the people listed are pinged, never everyone',
+  (select body->'allowed_mentions'->'parse' = '[]'::jsonb and body->'allowed_mentions'->'users' ? '111111111111111111' from net.sent), true);
+-- after the cut-off: missed list plus closers with open calls
+truncate net.sent;
+insert into closer_calls (closer_id, report_date, prospect_name) select id, team_today() - 1, 'Old Open' from reps where email = 'cara@example.com';
+update settings set cutoff_time = '00:00' where id;
+select private.send_missed_report_alert();
+select private.send_missed_report_alert();
+select assert_eq('One message after the cut-off', (select count(*) from net.sent), 1::bigint);
+select assert_eq('It nudges closers with calls missing an outcome',
+  (select body->>'content' from net.sent) like '%Calls still missing an outcome%<@222222222222222222> Cara Closer%', true);
+update settings set reminder_minutes = 0, cutoff_time = '23:59:59' where id;
+delete from private.reminder_log; truncate net.sent;
+select private.send_missed_report_alert();
+select assert_eq('Reminder can be turned off', (select count(*) from net.sent), 0::bigint);
+
+select login('maya@example.com');
+set role authenticated;
+select assert_eq('Health check flags calls missing an outcome',
+  (select ok from system_health() where item = 'Calls missing an outcome'), false);
+select assert_eq('Health check lists people with no Discord ID',
+  (select detail like '%Sam Setter%' and detail not like '%Sid Setter%' from system_health() where item = 'Discord IDs'), true);
+select login('sam@example.com');
+select expect_error('Health check is managers only', $$select * from system_health()$$);
+reset role;
+
 \echo 'All acceptance tests passed.'
