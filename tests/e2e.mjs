@@ -135,8 +135,8 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('tia@example.com', true)
   ok(page.url().includes('/setter'), 'Person with setter + triager roles lands on their first form')
-  ok(await page.locator('.nav a:text("Triager EOD")').count() === 1 && await page.locator('.nav a:text("Setter EOD")').count() === 1, 'Nav shows both of their forms')
-  await page.click('.nav a:text("Triager EOD")'); await page.waitForURL(/\/triager/)
+  ok(await page.locator('.nav a:has-text("Triager EOD")').count() === 1 && await page.locator('.nav a:has-text("Setter EOD")').count() === 1, 'Nav shows both of their forms')
+  await page.click('.nav a:has-text("Triager EOD")'); await page.waitForURL(/\/triager/)
   for (const [n, v] of [['calls_on_calendar', '20'], ['calls_held', '14'], ['dq', '5']]) await page.fill(`input[name=${n}]`, v)
   await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   await shot(page, '04-triager-eod')
@@ -262,7 +262,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const page = await login('maya@example.com')
   const tile = async (label) => (await page.locator(`.tile:has(span:text-is("${label}")) strong`).textContent())
   ok(await tile('Sets booked') === '1', 'Sets booked is counted from leads')
-  await page.click('.nav a:text("Leads")'); await page.waitForURL(/\/leads/)
+  await page.click('.nav a:has-text("Leads")'); await page.waitForURL(/\/leads/)
   const row = page.locator('tbody tr:has-text("Lena Lead")')
   ok(await row.count() === 1 && (await row.textContent()).includes('Webinar') && (await row.textContent()).includes('Tia Triager'),
     'Manager sees the lead with its source and who booked it')

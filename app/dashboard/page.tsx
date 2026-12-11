@@ -292,6 +292,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     <>
       <Nav rep={rep} active="/dashboard" />
       <main className="wide">
+        <h1>Dashboard</h1>
         <div className="tabs">
           {TABS.map((t) => (
             <Link
