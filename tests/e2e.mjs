@@ -15,13 +15,25 @@ const PUBLISHABLE = process.env.SUPABASE_PUBLISHABLE_KEY
 const TEMP = 'Temp-pass-123', MINE = 'My-own-pass-456'
 
 async function signIn(email, password, mobile = false) {
-  const ctx = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 } } : { viewport: { width: 1280, height: 900 } })
+  const ctx = await browser.newContext({ reducedMotion: process.env.MOTION ? 'no-preference' : 'reduce', viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } })
   const page = await ctx.newPage()
+  // Screens with a skeleton loader stream in, so wait for the real content (and any redirect) to land.
+  const settle = async () => {
+    for (let i = 0, last = ''; i < 5 && last !== page.url(); i++) {
+      last = page.url()
+      await page.waitForLoadState('networkidle')
+      await page.waitForFunction(() => !document.querySelector('main[aria-busy]'))
+      await sleep(250)
+    }
+  }
+  const goto = page.goto.bind(page)
+  page.goto = async (...args) => { const r = await goto(...args); await settle(); return r }
+  page.settle = settle
   await page.goto(`${BASE}/login`)
   await page.fill('input[name=email]', email)
   await page.fill('input[name=password]', password)
   await Promise.all([page.waitForNavigation(), page.click('button')])
-  await page.waitForLoadState('networkidle')
+  await settle()
   return page
 }
 
@@ -33,7 +45,7 @@ async function login(email, mobile = false) {
     await page.fill('input[name=password]', MINE)
     await page.fill('input[name=confirm]', MINE)
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save password")')])
-    await page.waitForLoadState('networkidle')
+    await page.settle()
   }
   return page
 }
@@ -86,9 +98,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('sam@example.com', true)
   ok(page.url().includes('/setter'), 'Setter lands on Setter EOD')
-  await page.fill('input[name=dials]', '310'); await page.fill('input[name=sets_booked]', '6'); await page.click('button:has-text("Submit EOD")')
+  await page.fill('input[name=dials]', '310'); await page.fill('input[name=pickups]', '60'); await page.fill('input[name=quality_convos]', '20'); await page.click('button:has-text("Submit EOD")')
   await page.waitForURL(/ok=1/)
-  await page.fill('input[name=dials]', '300'); await page.fill('input[name=sets_booked]', '5'); await page.click('button:has-text("Update EOD")')
+  await page.fill('input[name=dials]', '300'); await page.click('button:has-text("Update EOD")')
   await page.waitForURL(/ok=1/)
   ok((await page.inputValue('input[name=dials]')) === '300', 'Reopening Setter EOD shows today\'s entry for editing')
   await shot(page, '01-setter-eod')
@@ -106,6 +118,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     if (triager) await page.selectOption('select[name=triager_id]', { label: triager })
     await page.selectOption('select[name=outcome]', outcome)
     if (quality) await page.selectOption('select[name=quality]', String(quality))
+    if (outcome === 'disqualified') await page.selectOption('select[name=dq_reason_id]', { label: 'Wrong fit' })
     if (cash) await page.fill('input[name=cash_collected]', cash)
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save call")')])
   }
@@ -134,9 +147,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('tia@example.com', true)
   ok(page.url().includes('/setter'), 'Person with setter + triager roles lands on their first form')
-  ok(await page.locator('.nav a:text("Triager EOD")').count() === 1 && await page.locator('.nav a:text("Setter EOD")').count() === 1, 'Nav shows both of their forms')
-  await page.click('.nav a:text("Triager EOD")'); await page.waitForURL(/\/triager/)
-  for (const [n, v] of [['calls_on_calendar', '20'], ['calls_held', '14'], ['pushed_to_closer', '6'], ['dq', '5']]) await page.fill(`input[name=${n}]`, v)
+  ok(await page.locator('.nav a:has-text("Triager EOD")').count() === 1 && await page.locator('.nav a:has-text("Setter EOD")').count() === 1, 'Nav shows both of their forms')
+  await page.click('.nav a:has-text("Triager EOD")'); await page.waitForURL(/\/triager/)
+  for (const [n, v] of [['calls_on_calendar', '20'], ['calls_held', '14'], ['dq', '5']]) await page.fill(`input[name=${n}]`, v)
   await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   await shot(page, '04-triager-eod')
 }
@@ -147,7 +160,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(page.url().includes('/dashboard'), 'Manager lands on the dashboard')
   const tile = async (label) => (await page.locator(`.tile:has(span:text-is("${label}")) strong`).textContent())
   ok(await tile('Dials') === '300', 'Overview: 300 dials')
-  ok(await tile('Sets booked') === '5', 'Overview: 5 sets')
+  ok(await tile('Sets booked') === '0', 'Overview: no sets until leads are added')
   ok(await tile('Calls reported') === '4', 'Overview: 4 calls incl. unassigned')
   ok(await tile('Cash collected') === '$6,000', 'Overview: cash $6,000 after edit, not double-counted')
   ok(await page.locator('tr:has-text("Cole Closer") .tag.submitted').count() === 1, 'Zero-call closer shows Submitted')
@@ -159,7 +172,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     const headers = await page.locator('thead tr:last-child th').allTextContents()
     return (await page.locator(`tbody tr:has(td:first-child:has-text("${row}")) td`).nth(headers.indexOf(col)).textContent()).trim()
   }
-  ok(await cell('Sam Setter', 'Dials') === '300' && await cell('Sam Setter', 'Sets') === '5', 'Setters tab: Sam 300 dials / 5 sets')
+  ok(await cell('Sam Setter', 'Dials') === '300' && await cell('Sam Setter', 'Sets') === '0', 'Setters tab: Sam 300 dials, no sets until leads are added')
   ok(await cell('Sam Setter', 'Closes') === '1' && await cell('Sam Setter', 'No-shows') === '1', 'Setters tab: close and no-show on Sam')
   ok(await cell('Sid Setter', 'DQs') === '1', 'Setters tab: DQ on Sid')
   ok(await cell('Unassigned', 'Calls') === '1', 'Setters tab: Unassigned row has 1 call')
@@ -205,8 +218,96 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await Promise.all([page.waitForNavigation(), resetForm.locator('button').click()])
   ok((await page.locator('.flash.ok').textContent()).includes('Temporary password set for Sam Setter'), 'Manager reset a forgotten password')
   await page.goto(`${BASE}/dashboard`)
-  await page.click('text=Sam Setter'); await page.waitForURL(/\/dashboard\/rep\//); await shot(page, '21-rep-detail')
+  await page.click('text=Sam Setter'); await page.waitForURL(/\/dashboard\/rep\//); await page.settle(); await shot(page, '21-rep-detail')
   ok(await page.locator('h3:text("Last 7 days")').count() === 1, 'Rep page shows 7-day and 30-day views')
+}
+// Leads: a setter books a lead, the closer finds it waiting, a follow-up carries it forward
+{
+  const page = await login('tia@example.com', true)
+  await page.fill('input[name=dials]', '40'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=quality_convos]', '4'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
+  const addLead = async (name, source, intent, closer) => {
+    await page.fill('input[name=lead_name]', name)
+    await page.selectOption('select[name=source_id]', { label: source })
+    await page.selectOption('select[name=intent]', intent)
+    await page.fill('input[name=finances]', '$5k saved')
+    await page.selectOption('select[name=closer_id]', { label: closer })
+    await page.fill('textarea[name=lead_notes]', 'Wants to start in January')
+    await Promise.all([page.waitForNavigation(), page.click('button:has-text("Add lead")')])
+    await page.waitForLoadState('networkidle')
+  }
+  await page.click('button:has-text("Add lead")')
+  ok(page.url().includes('/setter') && !page.url().includes('ok=Lead'), 'A lead cannot be added without its details')
+  await addLead('Lena Lead', 'Webinar', 'high', 'Cole Closer')
+  await addLead('Mo Mistake', 'Meta ads', 'low', 'Cole Closer')
+  ok(await page.locator('.leads li').count() === 2, 'Setter sees the leads they booked today')
+  await Promise.all([page.waitForNavigation(), page.click('button[aria-label="Remove Mo Mistake"]')])
+  await page.waitForLoadState('networkidle')
+  ok(await page.locator('.leads li').count() === 1, 'Setter can remove a lead added by mistake')
+  await shot(page, '30-setter-leads')
+}
+{
+  const page = await login('tia@example.com', true)
+  await page.goto(`${BASE}/performance`)
+  ok(await page.locator('h1:text("My performance")').count() === 1 && await page.locator('select[name=rep]').count() === 0, 'A rep sees only their own performance')
+  await page.goto(`${BASE}/performance?rep=anything`)
+  ok(await page.locator('h1:text("My performance")').count() === 1, 'A rep cannot open someone else\'s performance')
+}
+{
+  const page = await login('cole@example.com', true)
+  ok(await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'Closer finds the booked lead waiting as a pending call')
+  await page.click('text=Lena Lead'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
+  ok((await page.locator('.lead-info').textContent()).includes('Webinar') && (await page.locator('.lead-info').textContent()).includes('$5k saved'),
+    'Closer sees source, intent, finances and notes before the call')
+  await shot(page, '31-closer-lead-call')
+  await page.selectOption('select[name=outcome]', 'disqualified')
+  await page.selectOption('select[name=quality]', '2')
+  ok(await page.locator('select[name=dq_reason_id]').count() === 1, 'A DQ asks for the reason')
+  await page.selectOption('select[name=outcome]', 'follow_up_scheduled')
+  const d = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10)
+  await page.fill('input[name=next_call_date]', d)
+  await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save changes")')])
+  await page.goto(`${BASE}/calls?date=${d}`)
+  ok(await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'A follow-up puts the lead on the closer\'s list for that date')
+  await shot(page, '32-closer-follow-up')
+}
+{
+  const page = await login('maya@example.com')
+  const tile = async (label) => (await page.locator(`.tile:has(span:text-is("${label}")) strong`).textContent())
+  ok(await tile('Sets booked') === '1', 'Sets booked is counted from leads')
+  await page.click('.nav a:has-text("Leads")'); await page.waitForURL(/\/leads/); await page.settle()
+  const row = page.locator('tbody tr:has-text("Lena Lead")')
+  ok(await row.count() === 1 && (await row.textContent()).includes('Webinar') && (await row.textContent()).includes('Tia Triager'),
+    'Manager sees the lead with its source and who booked it')
+  await shot(page, '33-leads')
+  ok((await page.locator('.sources tbody tr:has-text("Webinar")').textContent()).includes('Webinar1'), 'Leads screen breaks results down by source')
+  await page.goto(`${BASE}/performance`)
+  await page.selectOption('select[name=rep]', { label: 'Tia Triager' }); await Promise.all([page.waitForNavigation(), page.click('button:has-text("Show")')])
+  const stat = async (section, label) => (await page.locator(`section:has(h2:text-is("${section}")) .tile:has(span:text-is("${label}")) strong`).textContent())
+  ok(await stat('As a setter', 'Dials') === '40' && await stat('As a setter', 'Pickup rate') === '25.0%' && await stat('As a setter', 'Quality conversation rate') === '40.0%',
+    'Performance: setter dials, pickup rate and quality conversation rate')
+  ok(await stat('As a setter', 'Calls booked') === '1', 'Performance: calls booked comes from leads')
+  ok(await page.locator('figure.chart:has-text("Dials") svg .bar path').count() === 1, 'Performance: dials are drawn as a bar graph')
+  ok(await page.locator('h2:text-is("As a triager")').count() === 1, 'Performance: a person with two roles gets a section for each')
+  await shot(page, '34-performance-setter')
+  await page.selectOption('select[name=rep]', { label: 'Cara Closer' }); await Promise.all([page.waitForNavigation(), page.click('button:has-text("Show")')])
+  ok(await stat('As a closer', 'Cash collected') === '$6,000', 'Performance: closer cash collected')
+  const sender = page.locator('tbody tr:has-text("Sid Setter")')
+  ok((await sender.textContent()).includes('50.0%'), 'Performance: closer sees which setter sent their DQs')
+  await shot(page, '35-performance-closer')
+  await page.goto(`${BASE}/admin`)
+  const add = page.locator('form:has(input[placeholder="New lead source"])')
+  await add.locator('input[name=name]').fill('YouTube')
+  await Promise.all([page.waitForNavigation(), add.locator('button').click()])
+  ok((await page.locator('.flash.ok').textContent()).includes('Lead source added: YouTube'), 'Manager adds a lead source')
+  ok(await page.locator('.health li').count() >= 4 && (await page.locator('.health').textContent()).includes('No Discord ID for'), 'Admin shows system health and who cannot be tagged yet')
+  const idForm = page.locator('form.discord-id:has-text("Sid Setter")')
+  await idForm.locator('input[name=discord_user_id]').fill('not-a-number')
+  await Promise.all([page.waitForNavigation(), idForm.locator('button').click()])
+  ok((await page.locator('.flash.err').textContent()).includes('long number'), 'A Discord ID must be the numeric ID')
+  await page.locator('form.discord-id:has-text("Sid Setter") input[name=discord_user_id]').fill('123456789012345678')
+  await Promise.all([page.waitForNavigation(), page.locator('form.discord-id:has-text("Sid Setter") button').click()])
+  ok((await page.locator('.flash.ok').textContent()).includes('Discord ID saved'), 'Manager saves a Discord ID so the person gets tagged')
+  await shot(page, '36-admin-health')
 }
 // Reset password works and forces a new choice; the old one stops working
 {

@@ -7,6 +7,7 @@ type Props = {
   action: (formData: FormData) => void | Promise<void>
   setters: Person[]
   triagers: Person[]
+  reasons: Person[]
   date: string
   submitLabel: string
   lockAttribution?: boolean
@@ -19,6 +20,9 @@ type Props = {
     cash_collected: number | null
     quality: number | null
     notes: string | null
+    dq_reason_id?: string | null
+    next_call_date?: string | null
+    lead_id?: string | null
   }
 }
 
@@ -48,7 +52,7 @@ function PersonPicker({ name, label, people, value, empty, locked }: {
   )
 }
 
-export default function CallForm({ action, setters, triagers, date, submitLabel, lockAttribution, call }: Props) {
+export default function CallForm({ action, setters, triagers, reasons, date, submitLabel, lockAttribution, call }: Props) {
   const [outcome, setOutcome] = useState(call?.outcome ?? '')
   return (
     <form action={action} className="card stack">
@@ -56,7 +60,7 @@ export default function CallForm({ action, setters, triagers, date, submitLabel,
       {call && <input type="hidden" name="id" value={call.id} />}
       <label>
         Prospect name
-        <input name="prospect_name" required maxLength={200} defaultValue={call?.prospect_name} />
+        <input name="prospect_name" required maxLength={200} defaultValue={call?.prospect_name} readOnly={!!call?.lead_id} />
       </label>
       <PersonPicker name="setter_id" label="Setter responsible" people={setters} value={call?.setter_id ?? null}
         empty="Unknown / Unassigned" locked={lockAttribution} />
@@ -87,6 +91,29 @@ export default function CallForm({ action, setters, triagers, date, submitLabel,
               </option>
             ))}
           </select>
+        </label>
+      )}
+      {outcome === 'disqualified' && (
+        <label>
+          DQ reason
+          <select name="dq_reason_id" defaultValue={call?.dq_reason_id ?? ''} required>
+            <option value="" disabled>
+              Why was this lead disqualified?
+            </option>
+            {reasons.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {(outcome === 'follow_up_scheduled' || outcome === 'rescheduled') && (
+        <label>
+          {outcome === 'follow_up_scheduled' ? 'Follow-up date' : 'New call date (optional)'}
+          <input type="date" name="next_call_date" min={date} defaultValue={call?.next_call_date ?? ''}
+            required={outcome === 'follow_up_scheduled'} />
+          <span className="small muted">The next call is added to your list for that day.</span>
         </label>
       )}
       {outcome === 'closed_won' && (

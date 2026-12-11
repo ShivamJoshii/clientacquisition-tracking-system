@@ -10,10 +10,12 @@ export const ROLES: Role[] = ['setter', 'triager', 'closer', 'manager']
 // Each role's screen, in the order a person with several roles lands on them.
 export const SCREENS: { role: Role; href: string; label: string }[] = [
   { role: 'manager', href: '/dashboard', label: 'Dashboard' },
+  { role: 'manager', href: '/leads', label: 'Leads' },
   { role: 'closer', href: '/calls', label: 'My calls' },
   { role: 'setter', href: '/setter', label: 'Setter EOD' },
   { role: 'triager', href: '/triager', label: 'Triager EOD' },
 ]
+export const PERFORMANCE = { href: '/performance', label: 'Performance' }
 
 export const home = (rep: Pick<Rep, 'roles'>) =>
   SCREENS.find((s) => rep.roles.includes(s.role))?.href ?? '/login?error=not-on-list'

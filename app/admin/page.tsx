@@ -77,7 +77,9 @@ async function saveSettings(formData: FormData) {
   const cutoff_time = String(formData.get('cutoff_time') ?? '')
   if (!Intl.supportedValuesOf('timeZone').includes(time_zone)) back({ error: 'Pick a valid time zone.' })
   if (!/^\d{2}:\d{2}$/.test(cutoff_time)) back({ error: 'Enter a cut-off time.' })
-  const { error } = await supabase.from('settings').update({ time_zone, cutoff_time }).eq('id', true)
+  const reminder_minutes = Number(formData.get('reminder_minutes') ?? 30)
+  if (!Number.isInteger(reminder_minutes) || reminder_minutes < 0 || reminder_minutes > 600) back({ error: 'Enter the reminder as minutes before the cut-off, or 0 for none.' })
+  const { error } = await supabase.from('settings').update({ time_zone, cutoff_time, reminder_minutes }).eq('id', true)
   back(error ? { error: error.message } : { ok: 'Settings saved.' })
 }
 
@@ -85,9 +87,72 @@ const FIELD: Record<string, string> = {
   setter_id: 'Setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality',
   must_change_password: 'Must change password', roles: 'Roles', outcome: 'Outcome', cash_collected: 'Cash',
   prospect_name: 'Prospect', report_date: 'Date', sets_booked: 'Sets', calls_on_calendar: 'On calendar',
-  calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ',
+  calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ', source_id: 'Source', dq_reason_id: 'DQ reason',
+  next_call_date: 'Next call', call_date: 'Call date', booked_on: 'Booked on', booked_by: 'Booked by', lead_id: 'Lead',
 }
 const label = (f: string) => FIELD[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ')
+
+async function saveDiscordId(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const raw = String(formData.get('discord_user_id') ?? '').trim()
+  if (raw && !/^\d{15,22}$/.test(raw)) back({ error: 'A Discord user ID is a long number, for example 123456789012345678. In Discord: right-click the person, Copy User ID.' })
+  const { error } = await supabase.from('reps').update({ discord_user_id: raw || null }).eq('id', String(formData.get('id')))
+  back(error ? { error: error.message } : { ok: raw ? 'Discord ID saved. They will be tagged in reminders.' : 'Discord ID removed.' })
+}
+
+const LISTS = { lead_sources: 'Lead source', dq_reasons: 'DQ reason' } as const
+const listTable = (formData: FormData) => (formData.get('list') === 'dq_reasons' ? 'dq_reasons' : 'lead_sources')
+
+async function addListItem(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const table = listTable(formData)
+  const name = String(formData.get('name') ?? '').trim()
+  if (!name) back({ error: 'Enter a name.' })
+  const { error } = await supabase.from(table).insert({ name, sort: 50 })
+  back(error ? { error: error.code === '23505' ? `"${name}" is already on the list.` : error.message } : { ok: `${LISTS[table]} added: ${name}.` })
+}
+
+async function updateListItem(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const table = listTable(formData)
+  const name = String(formData.get('name') ?? '').trim()
+  if (!name) back({ error: 'Enter a name.' })
+  const { error } = await supabase
+    .from(table)
+    .update({ name, active: formData.get('active') === 'on' })
+    .eq('id', String(formData.get('id')))
+  back(error ? { error: error.message } : { ok: `${LISTS[table]} saved.` })
+}
+
+function PickList({ list, title, hint, items }: { list: keyof typeof LISTS; title: string; hint: string; items: Row[] }) {
+  return (
+    <>
+      <h2>{title}</h2>
+      <p className="muted small">{hint}</p>
+      <div className="card stack">
+        {items.map((it) => (
+          <form action={updateListItem} className="inline" key={it.id}>
+            <input type="hidden" name="list" value={list} />
+            <input type="hidden" name="id" value={it.id} />
+            <input name="name" defaultValue={it.name} required maxLength={80} style={{ flex: 1 }} aria-label={`${LISTS[list]} name`} />
+            <label className="check">
+              <input type="checkbox" name="active" defaultChecked={it.active} /> Active
+            </label>
+            <button className="small-btn">Save</button>
+          </form>
+        ))}
+        <form action={addListItem} className="inline">
+          <input type="hidden" name="list" value={list} />
+          <input name="name" required maxLength={80} placeholder={`New ${LISTS[list].toLowerCase()}`} style={{ flex: 1 }} aria-label={`New ${LISTS[list].toLowerCase()}`} />
+          <button className="small-btn">Add</button>
+        </form>
+      </div>
+    </>
+  )
+}
 
 async function saveWebhook(formData: FormData) {
   'use server'
@@ -133,19 +198,25 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
   const sp = await searchParams
   const { supabase, rep: me } = await requireRep('manager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
-  const [{ data: reps }, { data: unassigned }, { data: history }, { data: alert }] = await Promise.all([
-    supabase.from('reps').select('id, name, email, roles, active, must_change_password').order('active', { ascending: false }).order('name'),
+  const [{ data: reps }, { data: unassigned }, { data: history }, { data: alert }, { data: sources }, { data: reasons }, { data: health }, { data: extra }] = await Promise.all([
+    supabase.from('reps').select('id, name, email, roles, active, must_change_password, discord_user_id').order('active', { ascending: false }).order('name'),
     supabase
       .from('closer_calls')
       .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome')
       .or('setter_id.is.null,triager_id.is.null')
+      .is('lead_id', null)
       .gte('report_date', addDays(today, -29))
       .order('report_date', { ascending: false })
       .limit(100),
     supabase.from('edit_history').select('*').order('changed_at', { ascending: false }).limit(50),
     supabase.rpc('discord_alert_status').maybeSingle<{ configured: boolean; last_sent: string | null; last_missed: number | null }>(),
+    supabase.from('lead_sources').select('id, name, active').order('sort').order('name'),
+    supabase.from('dq_reasons').select('id, name, active').order('sort').order('name'),
+    supabase.rpc('system_health'),
+    supabase.from('settings').select('reminder_minutes').single(),
   ])
-  const names = new Map((reps ?? []).map((r: Row) => [r.id, r.name]))
+  const problems = ((health ?? []) as Row[]).filter((h) => !h.ok).length
+  const names = new Map([...(reps ?? []), ...(sources ?? []), ...(reasons ?? [])].map((r: Row) => [r.id, r.name]))
   let loginEmails: Set<string> | null = null
   try {
     loginEmails = new Set((await listLogins(adminClient())).map((u) => (u.email ?? '').toLowerCase()))
@@ -164,6 +235,20 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
       <main className="wide">
         <h1>Admin</h1>
         <Flash ok={sp.ok} error={sp.error} />
+
+        <h2>
+          System health{' '}
+          {problems ? <span className="tag missing">{problems} to look at</span> : <span className="tag submitted">All good</span>}
+        </h2>
+        <ul className="card health">
+          {((health ?? []) as Row[]).map((h) => (
+            <li key={h.item}>
+              <span className={`dot ${h.ok ? 'ok' : 'bad'}`} aria-hidden="true" />
+              <strong>{h.item}</strong>
+              <span className="muted">{h.ok ? 'OK' : 'Needs attention'} · {h.detail}</span>
+            </li>
+          ))}
+        </ul>
 
         <h2>Reps</h2>
         <p className="muted small">
@@ -293,6 +378,11 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
         )}
         <p className="muted small">Some calls really have no triager; leave those as No triager. To correct a call that already has both, open the closer from the dashboard.</p>
 
+        <PickList list="lead_sources" title="Lead sources" items={sources ?? []}
+          hint="Setters and triagers pick one of these for every lead. Untick Active to retire a source without losing its history." />
+        <PickList list="dq_reasons" title="DQ reasons" items={reasons ?? []}
+          hint="Closers pick one of these when they mark a call Disqualified." />
+
         <h2>Team settings</h2>
         <form action={saveSettings} className="card row-form settings">
           <label>
@@ -307,13 +397,17 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
             Daily cut-off (after this, no report = Missing)
             <input type="time" name="cutoff_time" defaultValue={settings.cutoff_time.slice(0, 5)} required />
           </label>
+          <label>
+            Early reminder (minutes before cut-off, 0 = none)
+            <input type="number" name="reminder_minutes" min={0} max={600} step={5} defaultValue={extra?.reminder_minutes ?? 30} required />
+          </label>
           <button className="small-btn">Save settings</button>
         </form>
 
         <h2>Discord missed-report alert</h2>
         <p className="muted small">
           Every day at the cut-off ({settings.cutoff_time.slice(0, 5)}, {settings.time_zone}), setters and triagers who
-          have not filed their EOD are posted to your Discord channel. Nothing is posted if everyone reported. To get a
+          have not filed their EOD are posted to your Discord channel and tagged, along with closers who have calls still missing an outcome. An early reminder goes out before the cut-off. Nothing is posted if everyone reported. To get a
           webhook URL in Discord: Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.
         </p>
         <div className="card stack">
@@ -335,6 +429,22 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
               <button className="small-btn">Send test message</button>
             </form>
           )}
+        </div>
+
+        <h3>Discord IDs</h3>
+        <p className="muted small">
+          With a Discord ID, the person is tagged and gets a notification. Without one they are only named. To copy an ID:
+          in Discord turn on Settings → Advanced → Developer Mode, then right-click the person → Copy User ID.
+        </p>
+        <div className="card stack">
+          {(reps ?? []).filter((r: Row) => r.active).map((r: Row) => (
+            <form action={saveDiscordId} className="inline discord-id" key={r.id}>
+              <input type="hidden" name="id" value={r.id} />
+              <span>{r.name}</span>
+              <input name="discord_user_id" defaultValue={r.discord_user_id ?? ''} inputMode="numeric" placeholder="Discord user ID" aria-label={`Discord user ID for ${r.name}`} autoComplete="off" />
+              <button className="small-btn">Save</button>
+            </form>
+          ))}
         </div>
 
         <h2>Edit history · latest 50</h2>

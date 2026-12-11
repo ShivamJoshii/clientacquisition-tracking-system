@@ -1,3 +1,4 @@
+import { isDate } from '@/lib/dates'
 import { COMPLETED_OUTCOMES, OUTCOME_VALUES } from '@/lib/outcomes'
 
 // Reads the closer call form. Returns an error message or the row values.
@@ -20,7 +21,18 @@ export function readCall(formData: FormData) {
     if (!/^[1-5]$/.test(qualityRaw)) return { error: 'Rate the prospect quality from 1 to 5.' }
     quality = Number(qualityRaw)
   }
-  return { values: { prospect_name, outcome, cash_collected, quality, notes } }
+  let dq_reason_id: string | null = null
+  if (outcome === 'disqualified') {
+    dq_reason_id = String(formData.get('dq_reason_id') ?? '') || null
+    if (!dq_reason_id) return { error: 'Pick the reason this lead was disqualified.' }
+  }
+  let next_call_date: string | null = null
+  if (outcome === 'follow_up_scheduled' || outcome === 'rescheduled') {
+    const raw = String(formData.get('next_call_date') ?? '')
+    if (isDate(raw)) next_call_date = raw
+    else if (outcome === 'follow_up_scheduled') return { error: 'Enter the date the follow-up is scheduled for.' }
+  }
+  return { values: { prospect_name, outcome, cash_collected, quality, notes, dq_reason_id, next_call_date } }
 }
 
 const optionalId = (formData: FormData, key: string) => {
