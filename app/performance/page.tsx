@@ -78,7 +78,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
     )
   }
   const roles: Role[] = person.roles
-  const [{ data: mine, error }, { data: team }, { data: senders }, { data: myFunnel }, { data: teamFunnel }] = await Promise.all([
+  const [{ data: mine, error }, { data: team }, { data: senders }, { data: myFunnel }, { data: teamFunnel }, { data: myDm }, { data: teamDm }] = await Promise.all([
     supabase.rpc('perf_daily', { p_rep: person.id, p_from: from, p_to: to }),
     supabase.rpc('perf_daily', { p_rep: null, p_from: from, p_to: to }),
     roles.includes('closer')
@@ -86,17 +86,19 @@ export default async function Performance({ searchParams }: { searchParams: Prom
       : Promise.resolve({ data: [] as Row[] }),
     supabase.rpc('perf_setter_funnel', { p_rep: person.id, p_from: from, p_to: to }),
     supabase.rpc('perf_setter_funnel', { p_rep: null, p_from: from, p_to: to }),
+    supabase.rpc('perf_dm_daily', { p_rep: person.id, p_from: from, p_to: to }),
+    supabase.rpc('perf_dm_daily', { p_rep: null, p_from: from, p_to: to }),
   ])
   // Setter funnel numbers ride along on each day with an f_ prefix.
-  const withFunnel = (days: Row[] | null, funnel: Row[] | null) => {
-    const byDay = new Map((funnel ?? []).map((f: Row) => [f.day, f]))
+  const withExtra = (days: Row[] | null, extra: Row[] | null, prefix: string) => {
+    const byDay = new Map((extra ?? []).map((f: Row) => [f.day, f]))
     return (days ?? []).map((d: Row) => {
       const f = byDay.get(d.day) ?? {}
-      return { ...d, ...Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'day').map(([k, v]) => [`f_${k}`, v])) }
-    }) as Day[]
+      return { ...d, ...Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'day').map(([k, v]) => [`${prefix}${k}`, v])) }
+    })
   }
-  const rows = withFunnel(mine, myFunnel)
-  const all = withFunnel(team, teamFunnel)
+  const rows = withExtra(withExtra(mine, myFunnel, 'f_'), myDm, 'm_') as Day[]
+  const all = withExtra(withExtra(team, teamFunnel, 'f_'), teamDm, 'm_') as Day[]
   const hours = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`)
   const groups = buckets(rows, by)
   const series = (k: string) => groups.map((g) => ({ label: g.label, hint: g.hint, value: sum(g.days, k) }))
@@ -158,6 +160,29 @@ export default async function Performance({ searchParams }: { searchParams: Prom
               <BarChart title="Disqualified conversations" points={series('f_disqualified')} />
               <BarChart title="Sets" points={series('sets_booked')} />
               <BarChart title="DQs sent to closers" points={series('s_dq')} empty="No DQs on the calls sent in this period." />
+            </div>
+          </section>
+        )}
+
+        {roles.includes('dm_setter') && (
+          <section>
+            <h2>As a DM setter</h2>
+            <div className="tiles">
+              <Stat label="New messages" value={num(t('m_new_messages'))} />
+              <Stat label="Follow ups" value={num(t('m_follow_ups'))} />
+              <Stat label="Quality conversations" value={num(t('m_quality_convos'))} />
+              <Stat label="Booking links sent" value={num(t('m_links_sent'))} />
+              <Stat label="Calls booked" value={num(t('m_calls_booked'))} note={t('m_calls_reported') !== t('m_calls_booked') ? `${num(t('m_calls_reported'))} reported on EODs` : 'each with a lead'} />
+              <Stat label="Show rate" value={pct(rate(t('s_showed'), t('s_reported')))} note="of calls sent" />
+              <Stat label="Closes" value={num(t('s_closed'))} />
+              <Stat label="Link to booking rate" value={pct(rate(t('m_calls_booked'), t('m_links_sent')))} team={pct(rate(a('m_calls_booked'), a('m_links_sent')))} note="of links sent" />
+            </div>
+            <div className="charts">
+              <BarChart title="New messages" points={series('m_new_messages')} />
+              <BarChart title="Follow ups" points={series('m_follow_ups')} />
+              <BarChart title="Quality conversations" points={series('m_quality_convos')} />
+              <BarChart title="Booking links sent" points={series('m_links_sent')} />
+              <BarChart title="Calls booked" points={series('m_calls_booked')} />
             </div>
           </section>
         )}

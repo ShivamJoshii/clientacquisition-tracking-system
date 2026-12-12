@@ -8,22 +8,29 @@ export const INTENTS = [
 
 export const intentLabel = (v: string | null | undefined) => INTENTS.find((i) => i.value === v)?.label ?? '–'
 
+export const prettyTime = (t: string | null | undefined) => {
+  if (!t) return ''
+  const [h, m] = t.split(':').map(Number)
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+
 // Reads the lead form. Returns an error message or the row values.
 export function readLead(formData: FormData, bookedOn: string) {
   const text = (k: string) => String(formData.get(k) ?? '').trim()
   const name = text('lead_name')
-  const source_id = text('source_id')
-  const intent = text('intent')
-  const finances = text('finances')
   const closer_id = text('closer_id')
   const call_date = text('call_date')
-  const notes = text('lead_notes') || null
+  const call_time = text('call_time')
   if (!name) return { error: "Enter the lead's name." }
-  if (!source_id) return { error: 'Pick where the lead came from.' }
-  if (!INTENTS.some((i) => i.value === intent)) return { error: "Pick the lead's intent." }
-  if (!finances) return { error: "Enter the lead's finances." }
   if (!closer_id) return { error: 'Pick the closer the call is booked with.' }
   if (!isDate(call_date)) return { error: 'Enter the date of the call.' }
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(call_time)) return { error: 'Enter the time of the call.' }
   if (call_date < bookedOn) return { error: 'The call date cannot be before the day it was booked.' }
-  return { values: { name, source_id, intent, finances, closer_id, call_date, notes } }
+  return {
+    values: {
+      name, closer_id, call_date, call_time,
+      group_chat_done: formData.get('group_chat_done') === 'on',
+      handoff_in_drive: formData.get('handoff_in_drive') === 'on',
+    },
+  }
 }

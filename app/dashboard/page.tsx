@@ -1,6 +1,6 @@
 import Link from 'next/link'
-import { getSettings, getToday, requireRep } from '@/lib/auth'
-import { prettyDate, resolveRange } from '@/lib/dates'
+import { getSettings, getToday, requireRep, roleLabel } from '@/lib/auth'
+import { addDays, prettyDate, resolveRange } from '@/lib/dates'
 import { money, num, pct, quality, ratio, time } from '@/lib/format'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
@@ -11,6 +11,7 @@ const TABS = [
   { key: 'setters', label: 'Setters' },
   { key: 'closers', label: 'Closers' },
   { key: 'triagers', label: 'Triagers' },
+  { key: 'tracker', label: 'EOD tracker' },
 ] as const
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -29,6 +30,78 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
   let body: React.ReactNode = null
   let loadError: string | undefined
+
+  if (tab === 'tracker') {
+    // One column per day. A single day or a long range falls back to the two weeks up to its end.
+    const span = Math.round((Date.parse(range.to) - Date.parse(range.from)) / 864e5) + 1
+    const from = span >= 2 && span <= 31 ? range.from : addDays(range.to, -13)
+    const { data, error } = await supabase.rpc('submission_tracker', { p_from: from, p_to: range.to })
+    loadError = error?.message
+    const days = [...new Set<string>(((data ?? []) as Row[]).map((r) => r.day as string))].sort()
+    const people = new Map<string, { id: string; name: string; role: string; byDay: Map<string, string> }>()
+    for (const r of (data ?? []) as Row[]) {
+      const key = `${r.role}-${r.rep_id}`
+      if (!people.has(key)) people.set(key, { id: r.rep_id, name: r.rep_name, role: r.role, byDay: new Map() })
+      people.get(key)!.byDay.set(r.day, r.status)
+    }
+    const rows = [...people.values()].sort((a, b) => a.name.localeCompare(b.name) || a.role.localeCompare(b.role))
+    const short = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }).slice(0, 2)
+    body = (
+      <>
+        <p className="muted small">
+          {prettyDate(from)} to {prettyDate(range.to)} · closers count once they confirm their end of day · a day only
+          turns Missing after the {settings.cutoff_time.slice(0, 5)} cut-off ({settings.time_zone}).
+        </p>
+        {rows.length === 0 ? (
+          <p className="muted">Nobody was on the team in this period.</p>
+        ) : (
+          <div className="scroll">
+            <table className="tracker">
+              <thead>
+                <tr>
+                  <th>Person</th>
+                  <th>Role</th>
+                  <th>Filed</th>
+                  {days.map((d) => (
+                    <th key={d} title={prettyDate(d)}>
+                      <span className="small muted">{short(d)}</span>
+                      <br />
+                      {Number(d.slice(8))}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((p) => {
+                  const due = days.filter((d) => ['Submitted', 'Missing'].includes(p.byDay.get(d) ?? ''))
+                  const done = due.filter((d) => p.byDay.get(d) === 'Submitted').length
+                  return (
+                    <tr key={`${p.role}-${p.id}`}>
+                      <td><Link href={`/performance?rep=${p.id}`}>{p.name}</Link></td>
+                      <td>{roleLabel(p.role)}</td>
+                      <td className="nowrap">
+                        <strong>{done} of {due.length}</strong>
+                        {due.length - done > 0 && <span className="tag no_show">{due.length - done} missed</span>}
+                      </td>
+                      {days.map((d) => {
+                        const st = p.byDay.get(d)
+                        const cls = st === 'Submitted' ? 'yes' : st === 'Missing' ? 'no' : st === 'Not yet' ? 'wait' : 'na'
+                        return (
+                          <td key={d} className={`cell ${cls}`} title={`${prettyDate(d)}: ${st ?? 'Not on the team yet'}`}>
+                            <span aria-label={st ?? 'Not on the team yet'}>{st === 'Submitted' ? '✓' : st === 'Missing' ? '✕' : st === 'Not yet' ? '·' : ''}</span>
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </>
+    )
+  }
 
   if (tab === 'overview') {
     // Submitted / Missing is for a single day: the chosen day, or today for longer ranges.
@@ -104,9 +177,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             {(status ?? []).map((s: Row) => (
               <tr key={`${s.rep_id}-${s.role}`}>
                 <td>
-                  <Link href={repHref(s.rep_id)}>{s.rep_name}</Link>
+                  <Link href={s.role === 'dm_setter' ? `/performance?rep=${s.rep_id}` : repHref(s.rep_id)}>{s.rep_name}</Link>
                 </td>
-                <td className="cap">{s.role}</td>
+                <td>{roleLabel(s.role)}</td>
                 <td>
                   <span className={`tag ${s.status.replace(' ', '_').toLowerCase()}`}>{s.status}</span>
                 </td>

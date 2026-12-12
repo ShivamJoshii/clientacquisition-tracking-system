@@ -9,7 +9,7 @@ import AttributionForm from '@/components/AttributionForm'
 import { adminClient, changeLoginEmail, listLogins, MIN_PASSWORD, setLoginPassword } from '@/lib/supabase/admin'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
-import { ROLES } from '@/lib/auth'
+import { ROLES, roleLabel } from '@/lib/auth'
 const back = (p: Record<string, string>): never => redirect(`/admin?${q(p)}`)
 
 function readRep(formData: FormData) {
@@ -186,8 +186,8 @@ function RoleBoxes({ selected }: { selected: string[] }) {
   return (
     <span className="roles">
       {ROLES.map((role) => (
-        <label key={role} className="check cap">
-          <input type="checkbox" name="roles" value={role} defaultChecked={selected.includes(role)} /> {role}
+        <label key={role} className="check">
+          <input type="checkbox" name="roles" value={role} defaultChecked={selected.includes(role)} /> {roleLabel(role)}
         </label>
       ))}
     </span>
@@ -225,7 +225,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
   }
   const loginStatus = (r: Row) =>
     !loginEmails ? '?' : !loginEmails.has(r.email.toLowerCase()) ? 'No login yet' : r.must_change_password ? 'Temporary password' : 'Password set'
-  const setters = (reps ?? []).filter((r: Row) => r.roles.includes('setter') && r.active)
+  const setters = (reps ?? []).filter((r: Row) => (r.roles.includes('setter') || r.roles.includes('dm_setter')) && r.active)
   const triagers = (reps ?? []).filter((r: Row) => r.roles.includes('triager') && r.active)
   const zones = Intl.supportedValuesOf('timeZone')
 
@@ -378,8 +378,6 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
         )}
         <p className="muted small">Some calls really have no triager; leave those as No triager. To correct a call that already has both, open the closer from the dashboard.</p>
 
-        <PickList list="lead_sources" title="Lead sources" items={sources ?? []}
-          hint="Setters and triagers pick one of these for every lead. Untick Active to retire a source without losing its history." />
         <PickList list="dq_reasons" title="DQ reasons" items={reasons ?? []}
           hint="Closers pick one of these when they mark a call Disqualified." />
 
