@@ -119,6 +119,9 @@ button:not(.link):active { transform: translateY(1px) scale(.985); transition-du
 .flash { padding: .8rem 1rem; border-radius: var(--r-sm); margin: .5rem 0 1rem; font-weight: 500; }
 .flash.ok { background: var(--ok-bg); color: var(--ok); }
 .flash.err { background: var(--err-bg); color: var(--err); }
+.note { padding: .7rem 1rem; border-radius: var(--r-sm); margin: .5rem 0 1rem; font-weight: 500; }
+.note.warn { background: var(--warn-bg); color: var(--warn); }
+.note.ok { background: var(--ok-bg); color: var(--ok); }
 
 /* Lists of calls and leads */
 .calls { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
@@ -239,7 +242,7 @@ th.group { text-align: center; border-left: 1px solid var(--line); }
 @media (max-width: 640px) {
   h1 { font-size: 1.5rem; }
   .card { padding: 1rem; }
-  button:not(.link):not(.small-btn) { width: 100%; }
+  button:not(.link):not(.small-btn):not([data-clear]) { width: 100%; }
   .row-form, .row-form.settings { grid-template-columns: 1fr 1fr; }
   .health li { grid-template-columns: auto 1fr; }
   .health li .muted { grid-column: 2; }

@@ -13,21 +13,27 @@ async function save(formData: FormData) {
   const { supabase, rep } = await requireRep('setter')
   const today = await getToday()
   const date = dateField(formData, 'date', today)
-  const dials = count(formData, 'dials')
-  const pickups = count(formData, 'pickups')
-  const quality_convos = count(formData, 'quality_convos')
+  const n = (k: string) => count(formData, k)
+  const dials = n('dials'), talk_minutes = n('talk_minutes'), pickups = n('pickups'), conversations = n('conversations')
+  const quality_convos = n('quality_convos'), disqualified = n('disqualified'), sets_reported = n('sets_reported')
   const fail = (error: string): never => redirect(`/setter?${q({ date: date ?? today, error })}`)
-  if (!date || dials === null || pickups === null || quality_convos === null) fail('Enter whole numbers for dials, pickups and quality conversations.')
-  if (pickups! > dials!) fail('Pickups cannot be more than dials.')
-  if (quality_convos! > pickups!) fail('Quality conversations cannot be more than pickups.')
+  if (!date || [dials, talk_minutes, pickups, conversations, quality_convos, disqualified, sets_reported].some((v) => v === null))
+    fail('Enter a whole number in every box. Use 0 where there were none.')
+  if (talk_minutes! > 1440) fail('Talk time is in minutes and cannot be more than a full day.')
+  if (pickups! > dials!) fail('Connects cannot be more than dials.')
+  if (conversations! > pickups!) fail('Conversations cannot be more than connects.')
+  if (quality_convos! + disqualified! > conversations!) fail('Qualified plus disqualified cannot be more than conversations.')
   const { error } = await supabase
     .from('setter_eod')
     .upsert(
-      { rep_id: rep.id, report_date: date, dials, pickups, quality_convos, submitted_at: new Date().toISOString() },
+      {
+        rep_id: rep.id, report_date: date, dials, talk_minutes, pickups, conversations, quality_convos, disqualified,
+        sets_reported, submitted_at: new Date().toISOString(),
+      },
       { onConflict: 'rep_id,report_date' },
     )
   const day = date as string
-  redirect(`/setter?${q(error ? { date: day, error: error.message } : { date: day, ok: '1' })}`)
+  redirect(`/setter?${q(error ? { date: day, error: error.message } : { date: day, ok: '1' })}${error || !sets_reported ? '' : '#sets'}`)
 }
 
 export default async function SetterEOD({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -37,7 +43,7 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
   const { data: entry } = await supabase
     .from('setter_eod')
-    .select('dials, pickups, quality_convos, sets_booked, updated_at')
+    .select('dials, talk_minutes, pickups, conversations, quality_convos, disqualified, sets_reported, sets_booked, updated_at')
     .eq('rep_id', rep.id)
     .eq('report_date', date)
     .maybeSingle()
@@ -60,24 +66,44 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
             <DatePicker value={date} max={today} />
           </Suspense>
           <input type="hidden" name="date" value={date} />
+          <h2>Step 1: your numbers</h2>
           <label>
             Dials
             <input name="dials" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.dials ?? ''} />
           </label>
           <label>
-            Pickups
+            Talk time (minutes)
+            <input name="talk_minutes" type="number" inputMode="numeric" min={0} step={1} required max={1440} defaultValue={entry?.talk_minutes ?? ''} />
+            <span className="small muted">Total time on the phone today, in minutes.</span>
+          </label>
+          <label>
+            Connects
             <input name="pickups" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.pickups ?? ''} />
             <span className="small muted">Dials where someone answered.</span>
           </label>
           <label>
-            Quality conversations
-            <input name="quality_convos" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.quality_convos ?? ''} />
-            <span className="small muted">Pickups that turned into a real conversation.</span>
+            Conversations
+            <input name="conversations" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.conversations ?? ''} />
+            <span className="small muted">Connects that turned into a real conversation.</span>
           </label>
-          <p className="muted small">Sets booked is counted from the leads you add below.</p>
+          <label>
+            Qualified conversations
+            <input name="quality_convos" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.quality_convos ?? ''} />
+            <span className="small muted">Conversations with someone who is a fit.</span>
+          </label>
+          <label>
+            Disqualified conversations
+            <input name="disqualified" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.disqualified ?? ''} />
+            <span className="small muted">Conversations with someone who is not a fit.</span>
+          </label>
+          <label>
+            Sets
+            <input name="sets_reported" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.sets_reported ?? ''} />
+            <span className="small muted">Calls you booked with a closer today. Step 2 asks who they were.</span>
+          </label>
           <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
         </form>
-        <LeadSection supabase={supabase} repId={rep.id} role="setter" date={date} />
+        <LeadSection supabase={supabase} repId={rep.id} role="setter" date={date} expected={entry ? (entry.sets_reported ?? undefined) : undefined} step />
       </main>
     </>
   )

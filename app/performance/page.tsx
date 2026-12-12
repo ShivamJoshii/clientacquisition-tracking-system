@@ -78,15 +78,26 @@ export default async function Performance({ searchParams }: { searchParams: Prom
     )
   }
   const roles: Role[] = person.roles
-  const [{ data: mine, error }, { data: team }, { data: senders }] = await Promise.all([
+  const [{ data: mine, error }, { data: team }, { data: senders }, { data: myFunnel }, { data: teamFunnel }] = await Promise.all([
     supabase.rpc('perf_daily', { p_rep: person.id, p_from: from, p_to: to }),
     supabase.rpc('perf_daily', { p_rep: null, p_from: from, p_to: to }),
     roles.includes('closer')
       ? supabase.rpc('perf_senders', { p_rep: person.id, p_from: from, p_to: to })
       : Promise.resolve({ data: [] as Row[] }),
+    supabase.rpc('perf_setter_funnel', { p_rep: person.id, p_from: from, p_to: to }),
+    supabase.rpc('perf_setter_funnel', { p_rep: null, p_from: from, p_to: to }),
   ])
-  const rows = (mine ?? []) as Day[]
-  const all = (team ?? []) as Day[]
+  // Setter funnel numbers ride along on each day with an f_ prefix.
+  const withFunnel = (days: Row[] | null, funnel: Row[] | null) => {
+    const byDay = new Map((funnel ?? []).map((f: Row) => [f.day, f]))
+    return (days ?? []).map((d: Row) => {
+      const f = byDay.get(d.day) ?? {}
+      return { ...d, ...Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'day').map(([k, v]) => [`f_${k}`, v])) }
+    }) as Day[]
+  }
+  const rows = withFunnel(mine, myFunnel)
+  const all = withFunnel(team, teamFunnel)
+  const hours = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`)
   const groups = buckets(rows, by)
   const series = (k: string) => groups.map((g) => ({ label: g.label, hint: g.hint, value: sum(g.days, k) }))
   const t = (k: string) => sum(rows, k)
@@ -128,9 +139,11 @@ export default async function Performance({ searchParams }: { searchParams: Prom
             <h2>As a setter</h2>
             <div className="tiles">
               <Stat label="Dials" value={num(t('dials'))} />
-              <Stat label="Pickup rate" value={pct(rate(t('pickups'), t('dials_tracked')))} team={pct(rate(a('pickups'), a('dials_tracked')))} />
-              <Stat label="Quality conversation rate" value={pct(rate(t('quality_convos'), t('pickups')))} team={pct(rate(a('quality_convos'), a('pickups')))} note="of pickups" />
-              <Stat label="Calls booked" value={num(t('sets_booked'))} />
+              <Stat label="Talk time" value={hours(t('f_talk_minutes'))} />
+              <Stat label="Connect rate" value={pct(rate(t('pickups'), t('dials_tracked')))} team={pct(rate(a('pickups'), a('dials_tracked')))} note="of dials" />
+              <Stat label="Conversation rate" value={pct(rate(t('f_conversations'), t('f_connects')))} team={pct(rate(a('f_conversations'), a('f_connects')))} note="of connects" />
+              <Stat label="Qualified rate" value={pct(rate(t('f_qualified'), t('f_conversations')))} team={pct(rate(a('f_qualified'), a('f_conversations')))} note={`${num(t('f_qualified'))} qualified, ${num(t('f_disqualified'))} disqualified`} />
+              <Stat label="Sets" value={num(t('sets_booked'))} note={t('f_sets_reported') !== t('sets_booked') ? `${num(t('f_sets_reported'))} reported on EODs` : 'each with a lead'} />
               <Stat label="Show rate" value={pct(rate(t('s_showed'), t('s_reported')))} team={pct(rate(a('s_showed'), a('s_reported')))} note="of calls sent" />
               <Stat label="DQ rate" value={pct(rate(t('s_dq'), t('s_reported')))} team={pct(rate(a('s_dq'), a('s_reported')))} note={`${num(t('s_dq'))} sent to closers`} />
               <Stat label="Closes" value={num(t('s_closed'))} />
@@ -138,9 +151,12 @@ export default async function Performance({ searchParams }: { searchParams: Prom
             </div>
             <div className="charts">
               <BarChart title="Dials" points={series('dials')} />
-              <BarChart title="Pickups" points={series('pickups')} />
-              <BarChart title="Quality conversations" points={series('quality_convos')} />
-              <BarChart title="Calls booked" points={series('sets_booked')} />
+              <BarChart title="Talk time (minutes)" points={series('f_talk_minutes')} />
+              <BarChart title="Connects" points={series('pickups')} />
+              <BarChart title="Conversations" points={series('f_conversations')} />
+              <BarChart title="Qualified conversations" points={series('quality_convos')} />
+              <BarChart title="Disqualified conversations" points={series('f_disqualified')} />
+              <BarChart title="Sets" points={series('sets_booked')} />
               <BarChart title="DQs sent to closers" points={series('s_dq')} empty="No DQs on the calls sent in this period." />
             </div>
           </section>
