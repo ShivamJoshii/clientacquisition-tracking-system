@@ -203,6 +203,7 @@ revoke execute on function public.perf_dm_daily(uuid, date, date) from public, a
 grant execute on function public.perf_dm_daily(uuid, date, date) to authenticated;
 
 -- Tracker: for every person and role, whether the EOD (or the closer's EOC) was filed each day.
+-- Days before settings.leads_since (the day the team started on this version) are left out.
 create function public.submission_tracker(p_from date, p_to date)
 returns table (rep_id uuid, rep_name text, role text, day date, status text)
 language plpgsql stable set search_path = public as $$
@@ -214,7 +215,7 @@ begin
   end if;
   return query
   select s.rep_id, s.rep_name, s.role, d::date, s.status
-  from generate_series(p_from, p_to, interval '1 day') d
+  from generate_series(greatest(p_from, (select leads_since from settings)), p_to, interval '1 day') d
   cross join lateral public.submission_status(d::date) s
   order by s.role, s.rep_name, d;
 end $$;
