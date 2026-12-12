@@ -98,7 +98,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('sam@example.com', true)
   ok(page.url().includes('/setter'), 'Setter lands on Setter EOD')
-  await page.fill('input[name=dials]', '310'); await page.fill('input[name=pickups]', '60'); await page.fill('input[name=quality_convos]', '20'); await page.click('button:has-text("Submit EOD")')
+  await page.fill('input[name=dials]', '310'); await page.fill('input[name=talk_minutes]', '95'); await page.fill('input[name=pickups]', '60'); await page.fill('input[name=conversations]', '30'); await page.fill('input[name=quality_convos]', '20'); await page.fill('input[name=disqualified]', '5'); await page.fill('input[name=sets_reported]', '0'); await page.click('button:has-text("Submit EOD")')
   await page.waitForURL(/ok=1/)
   await page.fill('input[name=dials]', '300'); await page.click('button:has-text("Update EOD")')
   await page.waitForURL(/ok=1/)
@@ -224,7 +224,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 // Leads: a setter books a lead, the closer finds it waiting, a follow-up carries it forward
 {
   const page = await login('tia@example.com', true)
-  await page.fill('input[name=dials]', '40'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=quality_convos]', '4'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
+  await page.fill('input[name=dials]', '40'); await page.fill('input[name=talk_minutes]', '75'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=conversations]', '8'); await page.fill('input[name=quality_convos]', '4'); await page.fill('input[name=disqualified]', '2'); await page.fill('input[name=sets_reported]', '2'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   const addLead = async (name, source, intent, closer) => {
     await page.fill('input[name=lead_name]', name)
     await page.selectOption('select[name=source_id]', { label: source })
@@ -235,11 +235,16 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Add lead")')])
     await page.waitForLoadState('networkidle')
   }
+  ok((await page.locator('[data-sets=missing]').textContent()).includes('the 2 people'), 'After the numbers, the setter is asked for the people behind each set')
+  await page.fill('input[name=conversations]', '5'); await page.click('button:has-text("Update EOD")'); await page.waitForURL(/error=/)
+  ok((await page.locator('.flash.err').textContent()).includes('Qualified plus disqualified'), 'Qualified plus disqualified cannot exceed conversations')
+  await page.goto(`${BASE}/setter`)
   await page.click('button:has-text("Add lead")')
   ok(page.url().includes('/setter') && !page.url().includes('ok=Lead'), 'A lead cannot be added without its details')
   await addLead('Lena Lead', 'Webinar', 'high', 'Cole Closer')
   await addLead('Mo Mistake', 'Meta ads', 'low', 'Cole Closer')
   ok(await page.locator('.leads li').count() === 2, 'Setter sees the leads they booked today')
+  ok(await page.locator('[data-sets=done]').count() === 1, 'Setter is told when every set has a person')
   await Promise.all([page.waitForNavigation(), page.click('button[aria-label="Remove Mo Mistake"]')])
   await page.waitForLoadState('networkidle')
   ok(await page.locator('.leads li').count() === 1, 'Setter can remove a lead added by mistake')
@@ -283,9 +288,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.goto(`${BASE}/performance`)
   await page.selectOption('select[name=rep]', { label: 'Tia Triager' }); await Promise.all([page.waitForNavigation(), page.click('button:has-text("Show")')])
   const stat = async (section, label) => (await page.locator(`section:has(h2:text-is("${section}")) .tile:has(span:text-is("${label}")) strong`).textContent())
-  ok(await stat('As a setter', 'Dials') === '40' && await stat('As a setter', 'Pickup rate') === '25.0%' && await stat('As a setter', 'Quality conversation rate') === '40.0%',
-    'Performance: setter dials, pickup rate and quality conversation rate')
-  ok(await stat('As a setter', 'Calls booked') === '1', 'Performance: calls booked comes from leads')
+  ok(await stat('As a setter', 'Dials') === '40' && await stat('As a setter', 'Connect rate') === '25.0%' && await stat('As a setter', 'Conversation rate') === '80.0%' && await stat('As a setter', 'Qualified rate') === '50.0%' && await stat('As a setter', 'Talk time') === '1h 15m',
+    'Performance: setter dials, talk time, connect, conversation and qualified rates')
+  ok(await stat('As a setter', 'Sets') === '1', 'Performance: sets come from leads')
   ok(await page.locator('figure.chart:has-text("Dials") svg .bar path').count() === 1, 'Performance: dials are drawn as a bar graph')
   ok(await page.locator('h2:text-is("As a triager")').count() === 1, 'Performance: a person with two roles gets a section for each')
   await shot(page, '34-performance-setter')

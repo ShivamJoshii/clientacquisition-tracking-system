@@ -441,6 +441,17 @@ update setter_eod set pickups = 20, quality_convos = 8 where report_date = team_
 select assert_eq('Setter sees their own day: dials, pickups, quality conversations, booked',
   (select dials || '/' || pickups || '/' || quality_convos || '/' || sets_booked from perf_daily(current_rep_id(), team_today(), team_today())),
   '80/20/8/2');
+select expect_error('Conversations cannot be more than connects',
+  $$update setter_eod set conversations = 21 where report_date = team_today()$$);
+select expect_error('Qualified plus disqualified cannot be more than conversations',
+  $$update setter_eod set conversations = 10, disqualified = 3 where report_date = team_today()$$);
+update setter_eod set talk_minutes = 90, conversations = 12, disqualified = 3, sets_reported = 2 where report_date = team_today();
+select assert_eq('Setter funnel: talk time, conversations, qualified, disqualified, connects, sets reported',
+  (select talk_minutes || '/' || conversations || '/' || qualified || '/' || disqualified || '/' || connects || '/' || sets_reported
+   from perf_setter_funnel(current_rep_id(), team_today(), team_today())),
+  '90/12/8/3/20/2');
+select expect_error('A setter cannot see another person''s funnel',
+  $$select * from perf_setter_funnel((select id from reps where email = 'tia@example.com'), team_today(), team_today())$$);
 select assert_eq('Setter sees what closers reported on the calls they sent (3 reported, 1 DQ)',
   (select sum(s_reported) || '/' || sum(s_dq) from perf_daily(current_rep_id(), team_today() - 400, team_today()) where day = team_today()),
   '3/1');

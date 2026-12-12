@@ -3,11 +3,11 @@ import { addLead, deleteLead } from '@/lib/actions'
 import { INTENTS, intentLabel } from '@/lib/leads'
 import { prettyDate } from '@/lib/dates'
 
-type Props = { supabase: SupabaseClient; repId: string; role: 'setter' | 'triager'; date: string }
+type Props = { supabase: SupabaseClient; repId: string; role: 'setter' | 'triager'; date: string; expected?: number; step?: boolean }
 
 // The leads a setter or triager booked on a day, and the form to add one.
 // The "booked" number on the EOD is counted from this list.
-export default async function LeadSection({ supabase, repId, role, date }: Props) {
+export default async function LeadSection({ supabase, repId, role, date, expected, step }: Props) {
   const [{ data: leads }, { data: sources }, { data: closers }] = await Promise.all([
     supabase
       .from('leads')
@@ -25,13 +25,27 @@ export default async function LeadSection({ supabase, repId, role, date }: Props
   }[]
 
   return (
-    <section>
+    <section id="sets">
       <h2>
-        Calls booked with a closer <span className="tag">{rows.length}</span>
+        {step ? 'Step 2: the people you set' : 'Calls booked with a closer'}{' '}
+        <span className="tag">{expected === undefined ? rows.length : `${rows.length} of ${expected}`}</span>
       </h2>
+      {expected !== undefined && rows.length < expected && (
+        <p className="note warn" data-sets="missing">
+          You reported {expected} {expected === 1 ? 'set' : 'sets'}. Add {expected - rows.length === 1 ? 'the 1 person' : `the ${expected - rows.length} people`} still missing below.
+        </p>
+      )}
+      {expected !== undefined && rows.length > expected && (
+        <p className="note warn" data-sets="extra">
+          You added {rows.length} people but reported {expected} {expected === 1 ? 'set' : 'sets'}. Update the Sets number in step 1 or remove a lead.
+        </p>
+      )}
+      {expected !== undefined && expected > 0 && rows.length === expected && (
+        <p className="note ok" data-sets="done">All {expected} of your sets have a person. You are done for today.</p>
+      )}
       <p className="muted small">
-        Add every call you booked into a closer&apos;s calendar on {prettyDate(date)}. Your booked number is counted
-        from this list, and the closer sees each lead before the call.
+        Add every call you booked into a closer&apos;s calendar on {prettyDate(date)}, one person per set. The closer
+        sees each lead before the call.
       </p>
       {rows.length > 0 && (
         <ul className="calls leads">
@@ -62,7 +76,7 @@ export default async function LeadSection({ supabase, repId, role, date }: Props
         <label>
           Lead name
           <span className="clearable">
-            <input name="lead_name" required maxLength={200} autoComplete="off" />
+            <input name="lead_name" required maxLength={200} autoComplete="off" placeholder="Full name" />
             <button type="button" data-clear aria-label="Clear lead name" tabIndex={-1}>×</button>
           </span>
         </label>
