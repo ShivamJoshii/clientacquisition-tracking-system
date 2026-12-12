@@ -1,28 +1,31 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { addLead, deleteLead } from '@/lib/actions'
-import { INTENTS, intentLabel } from '@/lib/leads'
+import { addLead, deleteLead, setLeadFlag } from '@/lib/actions'
+import { prettyTime } from '@/lib/leads'
 import { prettyDate } from '@/lib/dates'
 
-type Props = { supabase: SupabaseClient; repId: string; role: 'setter' | 'triager'; date: string; expected?: number; step?: boolean }
+type Props = { supabase: SupabaseClient; repId: string; role: 'setter' | 'dm_setter' | 'triager'; date: string; expected?: number; step?: boolean }
 
 // The leads a setter or triager booked on a day, and the form to add one.
 // The "booked" number on the EOD is counted from this list.
 export default async function LeadSection({ supabase, repId, role, date, expected, step }: Props) {
-  const [{ data: leads }, { data: sources }, { data: closers }] = await Promise.all([
+  const [{ data: leads }, { data: closers }] = await Promise.all([
     supabase
       .from('leads')
-      .select('id, name, intent, finances, call_date, notes, source:lead_sources(name), closer:reps!leads_closer_id_fkey(name)')
+      .select('id, name, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name)')
       .eq('booked_by', repId)
       .eq('booked_on', date)
       .eq('booked_role', role)
       .order('created_at'),
-    supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
   ])
   const rows = (leads ?? []) as unknown as {
-    id: string; name: string; intent: string; finances: string; call_date: string; notes: string | null
-    source: { name: string } | null; closer: { name: string } | null
+    id: string; name: string; call_date: string; call_time: string | null
+    group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null
   }[]
+  const FLAGS = [
+    { key: 'group_chat_done', label: 'Group chat created and resources sent' },
+    { key: 'handoff_in_drive', label: 'Handoff is in the Google Drive' },
+  ] as const
 
   return (
     <section id="sets">
@@ -53,10 +56,8 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
             <li key={l.id}>
               <div className="lead">
                 <strong>{l.name}</strong>
-                <span className={`tag intent-${l.intent}`}>{intentLabel(l.intent)} intent</span>
                 <span className="small muted">
-                  {l.source?.name} · Closer: {l.closer?.name} · Call {prettyDate(l.call_date)} · Finances: {l.finances}
-                  {l.notes && ` · ${l.notes}`}
+                  Closer: {l.closer?.name} · Call {prettyDate(l.call_date)}{l.call_time && `, ${prettyTime(l.call_time)}`}
                 </span>
                 <form action={deleteLead}>
                   <input type="hidden" name="lead_id" value={l.id} />
@@ -64,6 +65,21 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
                   <input type="hidden" name="date" value={date} />
                   <button className="link small" aria-label={`Remove ${l.name}`}>Remove</button>
                 </form>
+              </div>
+              <div className="lead-flags">
+                {FLAGS.map((f) => (
+                  <form action={setLeadFlag} key={f.key}>
+                    <input type="hidden" name="lead_id" value={l.id} />
+                    <input type="hidden" name="role" value={role} />
+                    <input type="hidden" name="date" value={date} />
+                    <input type="hidden" name="flag" value={f.key} />
+                    <input type="hidden" name="value" value={String(!l[f.key])} />
+                    <button className={`flag ${l[f.key] ? 'on' : ''}`} role="checkbox" aria-checked={l[f.key]} data-flag={f.key}>
+                      <span className="box" aria-hidden="true">{l[f.key] ? '✓' : ''}</span>
+                      {f.label}
+                    </button>
+                  </form>
+                ))}
               </div>
             </li>
           ))}
@@ -81,28 +97,6 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
           </span>
         </label>
         <label>
-          Source
-          <select name="source_id" required defaultValue="">
-            <option value="" disabled>Where did this lead come from?</option>
-            {(sources ?? []).map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Intent
-          <select name="intent" required defaultValue="">
-            <option value="" disabled>How ready are they to buy?</option>
-            {INTENTS.map((i) => (
-              <option key={i.value} value={i.value}>{i.label}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Finances
-          <input name="finances" required maxLength={300} placeholder="What can they afford?" autoComplete="off" />
-        </label>
-        <label>
           Closer
           <select name="closer_id" required defaultValue="">
             <option value="" disabled>Who is the call booked with?</option>
@@ -111,13 +105,23 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
             ))}
           </select>
         </label>
-        <label>
-          Call date
-          <input type="date" name="call_date" required min={date} defaultValue={date} />
+        <div className="pair">
+          <label>
+            Call date
+            <input type="date" name="call_date" required min={date} defaultValue={date} />
+          </label>
+          <label>
+            Call time
+            <input type="time" name="call_time" required />
+          </label>
+        </div>
+        <label className="tick">
+          <input type="checkbox" name="group_chat_done" />
+          <span>Group chat created and resources sent</span>
         </label>
-        <label>
-          Notes for the closer (optional)
-          <textarea name="lead_notes" rows={2} maxLength={2000} />
+        <label className="tick">
+          <input type="checkbox" name="handoff_in_drive" />
+          <span>Handoff is in the Google Drive</span>
         </label>
         <button className="secondary">Add lead</button>
       </form>

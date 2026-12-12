@@ -347,8 +347,14 @@ select v.n, (select id from lead_sources where name = v.src), v.i, '$5k availabl
   (select id from reps where email = 'cara@example.com'), team_today(), team_today() + v.d
 from (values ('Lena Lead', 'Webinar', 'high', 0), ('Leo Later', 'Meta ads', 'low', 3)) v(n, src, i, d);
 select assert_eq('Setter sees the leads they booked', (select count(*) from leads), 2::bigint);
-select expect_error('A lead needs a source',
-  $$insert into leads (name, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date) select 'X', 'high', 'y', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com'$$);
+insert into leads (name, call_time, group_chat_done, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Simple Sam', '14:30', true, current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com';
+select assert_eq('A lead needs only a name, a closer and a call time; checkboxes default to not done',
+  (select call_time || '/' || group_chat_done || '/' || handoff_in_drive from leads where name = 'Simple Sam'), '14:30:00/true/false');
+update leads set handoff_in_drive = true where name = 'Simple Sam';
+select assert_eq('The person who booked a lead can tick its handoff checkbox later',
+  (select handoff_in_drive from leads where name = 'Simple Sam'), true);
+delete from leads where name = 'Simple Sam';
 select expect_error('A lead needs finances',
   $$insert into leads (name, source_id, intent, finances, booked_by, booked_role, closer_id, booked_on, call_date) select 'X', (select id from lead_sources limit 1), 'high', ' ', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com'$$);
 select expect_error('A setter cannot book a lead as a triager',
@@ -414,7 +420,7 @@ reset role;
 select assert_eq('Editing a lead keeps its pending call in step',
   (select report_date from closer_calls where prospect_name = 'Leo Laterson'), team_today() + 4);
 select assert_eq('Lead edits are in the history',
-  (select count(*) from edit_history where table_name = 'leads' and action = 'update'), 1::bigint);
+  (select count(*) from edit_history where table_name = 'leads' and action = 'update' and changes ? 'name'), 1::bigint);
 
 -- Triager: pushed to closer is counted from leads too.
 select login('tia@example.com');
@@ -452,6 +458,46 @@ select assert_eq('Setter funnel: talk time, conversations, qualified, disqualifi
   '90/12/8/3/20/2');
 select expect_error('A setter cannot see another person''s funnel',
   $$select * from perf_setter_funnel((select id from reps where email = 'tia@example.com'), team_today(), team_today())$$);
+-- DM setters
+reset role;
+insert into reps (name, email, roles) values ('Dana DM', 'dana@example.com', '{dm_setter}');
+select login('sam@example.com');
+set role authenticated;
+select expect_error('Only a manager can open the tracker', $$select * from submission_tracker(team_today(), team_today())$$);
+select expect_error('A phone setter cannot file a DM setter EOD',
+  $$insert into dm_setter_eod (rep_id, report_date, new_messages, follow_ups, quality_convos, links_sent, calls_booked) values (current_rep_id(), team_today(), 1, 1, 1, 1, 0)$$);
+reset role;
+select login('dana@example.com');
+set role authenticated;
+insert into dm_setter_eod (rep_id, report_date, new_messages, follow_ups, quality_convos, links_sent, calls_booked)
+values (current_rep_id(), team_today(), 40, 25, 9, 5, 2);
+insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Dee Em', '10:00', current_rep_id(), 'dm_setter', id, team_today(), team_today() from reps where email = 'cara@example.com';
+select assert_eq('DM setter numbers: messages, follow ups, quality, links, reported, booked from leads',
+  (select new_messages || '/' || follow_ups || '/' || quality_convos || '/' || links_sent || '/' || calls_reported || '/' || calls_booked
+   from perf_dm_daily(current_rep_id(), team_today(), team_today())), '40/25/9/5/2/1');
+reset role;
+select assert_eq('A DM setter''s lead puts them on the call as the setter',
+  (select r.name from closer_calls c join reps r on r.id = c.setter_id where c.prospect_name = 'Dee Em'), 'Dana DM');
+select login('maya@example.com');
+set role authenticated;
+select assert_eq('Tracker lists every person and role for each day in the range',
+  (select count(*) from submission_tracker(team_today(), team_today())), (select count(*) from submission_status(team_today())));
+select assert_eq('Tracker shows the DM setter as Submitted today',
+  (select status from submission_tracker(team_today() - 1, team_today()) where rep_name = 'Dana DM' and day = team_today()), 'Submitted');
+select assert_eq('DM setters are on the submitted / missing list',
+  (select status from submission_status(team_today()) where rep_name = 'Dana DM'), 'Submitted');
+reset role;
+select assert_eq('A DM setter who reported is not on the missed list',
+  (select count(*) from private.missed_people(team_today()) where rep_name = 'Dana DM'), 0::bigint);
+delete from leads where name = 'Dee Em';
+delete from dm_setter_eod;
+select assert_eq('A DM setter with no report is on the missed list',
+  (select count(*) from private.missed_people(team_today()) where rep_name = 'Dana DM' and role = 'dm_setter'), 1::bigint);
+delete from edit_history where changed_by = (select id from reps where email = 'dana@example.com');
+delete from reps where email = 'dana@example.com';
+select login('sam@example.com');
+set role authenticated;
 select assert_eq('Setter sees what closers reported on the calls they sent (3 reported, 1 DQ)',
   (select sum(s_reported) || '/' || sum(s_dq) from perf_daily(current_rep_id(), team_today() - 400, team_today()) where day = team_today()),
   '3/1');

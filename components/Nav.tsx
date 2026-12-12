@@ -1,21 +1,22 @@
 import Link from 'next/link'
-import { BarChart3, ChevronsUpDown, ClipboardList, KeyRound, Plus, X, LayoutDashboard, LogOut, PhoneCall, PhoneForwarded, Settings, TrendingUp, Users } from 'lucide-react'
-import { PERFORMANCE, SCREENS, type Rep } from '@/lib/auth'
+import { MessageCircle, BarChart3, ChevronsUpDown, ClipboardList, KeyRound, Plus, X, LayoutDashboard, LogOut, PhoneCall, PhoneForwarded, Settings, TrendingUp, Users } from 'lucide-react'
+import { PERFORMANCE, SCREENS, roleLabel, type Rep } from '@/lib/auth'
 
 const ICONS: Record<string, typeof Users> = {
-  '/dashboard': LayoutDashboard, '/leads': Users, '/calls': PhoneCall, '/setter': ClipboardList,
+  '/dashboard': LayoutDashboard, '/leads': Users, '/calls': PhoneCall, '/setter': ClipboardList, '/dm': MessageCircle,
   '/triager': PhoneForwarded, '/performance': TrendingUp, '/admin': Settings,
 }
 const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 
-// Sidebar on a desktop; a top bar and a bottom tab bar on a phone.
+// A top bar; on a phone the links sit in a bottom tab bar.
 export default function Nav({ rep, active }: { rep: Rep; active?: string }) {
   const links = SCREENS.filter((s) => rep.roles.includes(s.role)).map((s) => ({ href: s.href, label: s.label }))
   links.push(PERFORMANCE)
   if (rep.roles.includes('manager')) links.push({ href: '/admin', label: 'Admin' })
   const quick = [
     rep.roles.includes('setter') && { href: '/setter#add-lead', label: 'Add a lead' },
-    rep.roles.includes('triager') && !rep.roles.includes('setter') && { href: '/triager#add-lead', label: 'Add a lead' },
+    rep.roles.includes('dm_setter') && !rep.roles.includes('setter') && { href: '/dm#add-lead', label: 'Add a lead' },
+    rep.roles.includes('triager') && !rep.roles.includes('setter') && !rep.roles.includes('dm_setter') && { href: '/triager#add-lead', label: 'Add a lead' },
     rep.roles.includes('closer') && { href: '/calls', label: 'Log a call' },
     rep.roles.includes('manager') && { href: '/leads', label: 'Find a lead' },
     rep.roles.includes('manager') && { href: '/admin', label: 'Add a rep' },
@@ -42,7 +43,7 @@ export default function Nav({ rep, active }: { rep: Rep; active?: string }) {
           <span className="avatar" aria-hidden="true">{initials(rep.name)}</span>
           <span className="who-name">
             {rep.name}
-            <small className="cap">{rep.roles.join(' · ')}</small>
+            <small>{rep.roles.map(roleLabel).join(' · ')}</small>
           </span>
           <span className="swap" aria-hidden="true">
             <ChevronsUpDown size={16} />

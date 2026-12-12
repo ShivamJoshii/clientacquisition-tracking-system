@@ -2,10 +2,11 @@ import { redirect } from 'next/navigation'
 import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
 
-export type Role = 'setter' | 'triager' | 'closer' | 'manager'
+export type Role = 'setter' | 'dm_setter' | 'triager' | 'closer' | 'manager'
 export type Rep = { id: string; name: string; email: string; roles: Role[]; active: boolean; must_change_password: boolean }
 
-export const ROLES: Role[] = ['setter', 'triager', 'closer', 'manager']
+export const ROLES: Role[] = ['setter', 'dm_setter', 'triager', 'closer', 'manager']
+export const roleLabel = (r: string) => (r === 'dm_setter' ? 'DM setter' : r.charAt(0).toUpperCase() + r.slice(1))
 
 // Each role's screen, in the order a person with several roles lands on them.
 export const SCREENS: { role: Role; href: string; label: string }[] = [
@@ -13,6 +14,7 @@ export const SCREENS: { role: Role; href: string; label: string }[] = [
   { role: 'manager', href: '/leads', label: 'Leads' },
   { role: 'closer', href: '/calls', label: 'My calls' },
   { role: 'setter', href: '/setter', label: 'Setter EOD' },
+  { role: 'dm_setter', href: '/dm', label: 'DM setter EOD' },
   { role: 'triager', href: '/triager', label: 'Triager EOD' },
 ]
 export const PERFORMANCE = { href: '/performance', label: 'Performance' }

@@ -4,7 +4,7 @@ import { requireRep } from '@/lib/auth'
 import { q } from '@/lib/form'
 import { prettyDate } from '@/lib/dates'
 import { readCall } from '@/lib/calls'
-import { intentLabel } from '@/lib/leads'
+import { prettyTime } from '@/lib/leads'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import CallForm from '@/components/CallForm'
@@ -38,14 +38,14 @@ export default async function EditCall({
     .maybeSingle()
   if (!call) notFound()
   const [{ data: setters }, { data: triagers }, { data: reasons }, { data: lead }] = await Promise.all([
-    supabase.from('reps').select('id, name').contains('roles', ['setter']).order('name'),
+    supabase.from('reps').select('id, name').overlaps('roles', ['setter', 'dm_setter']).order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['triager']).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
     call.lead_id
-      ? supabase.from('leads').select('intent, finances, notes, booked_on, source:lead_sources(name)').eq('id', call.lead_id).maybeSingle()
+      ? supabase.from('leads').select('call_time, group_chat_done, handoff_in_drive, notes, booked_on, booker:reps!leads_booked_by_fkey(name)').eq('id', call.lead_id).maybeSingle()
       : Promise.resolve({ data: null }),
   ])
-  const info = lead as unknown as { intent: string; finances: string; notes: string | null; booked_on: string; source: { name: string } | null } | null
+  const info = lead as unknown as { call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; notes: string | null; booked_on: string; booker: { name: string } | null } | null
 
   return (
     <>
@@ -60,11 +60,14 @@ export default async function EditCall({
           <div className="card lead-info">
             <h3>About this lead{call.follow_up_of && ' · follow-up call'}</h3>
             <dl>
-              <div><dt>Source</dt><dd>{info.source?.name ?? '–'}</dd></div>
-              <div><dt>Intent</dt><dd>{intentLabel(info.intent)}</dd></div>
+              <div><dt>Call time</dt><dd>{prettyTime(info.call_time) || '–'}</dd></div>
+              <div><dt>Booked by</dt><dd>{info.booker?.name ?? '–'}</dd></div>
               <div><dt>Booked</dt><dd>{prettyDate(info.booked_on)}</dd></div>
             </dl>
-            <p><span className="muted">Finances:</span> {info.finances}</p>
+            <p className="lead-flags">
+              <span className={`tag ${info.group_chat_done ? 'submitted' : 'pending'}`}>Group chat and resources: {info.group_chat_done ? 'done' : 'not yet'}</span>{' '}
+              <span className={`tag ${info.handoff_in_drive ? 'submitted' : 'pending'}`}>Handoff in Drive: {info.handoff_in_drive ? 'done' : 'not yet'}</span>
+            </p>
             {info.notes && <p><span className="muted">Notes:</span> {info.notes}</p>}
           </div>
         )}

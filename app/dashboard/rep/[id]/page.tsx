@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { getSettings, getToday, requireRep } from '@/lib/auth'
+import { getSettings, getToday, requireRep, roleLabel } from '@/lib/auth'
 import { addDays, prettyDate, resolveRange } from '@/lib/dates'
 import { money, num, pct, quality, ratio, time } from '@/lib/format'
 import { outcomeLabel } from '@/lib/outcomes'
@@ -140,7 +140,7 @@ export default async function RepDetail({
 
   const { data: everyone } = await supabase.from('reps').select('id, name, roles').order('name')
   const names = new Map((everyone ?? []).map((r: Row) => [r.id, r.name]))
-  const setters = (everyone ?? []).filter((r: Row) => r.roles.includes('setter'))
+  const setters = (everyone ?? []).filter((r: Row) => r.roles.includes('setter') || r.roles.includes('dm_setter'))
   const triagers = (everyone ?? []).filter((r: Row) => r.roles.includes('triager'))
 
   // 7-day and 30-day views for each of the person's roles
@@ -291,8 +291,8 @@ export default async function RepDetail({
           {roles
             .filter((r) => r !== 'unassigned')
             .map((r) => (
-              <span key={r} className="tag cap">
-                {r}
+              <span key={r} className="tag">
+                {roleLabel(r)}
               </span>
             ))}
           {!person.active && <span className="tag">inactive</span>}

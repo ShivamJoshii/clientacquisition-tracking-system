@@ -29,13 +29,19 @@ export async function reassign(formData: FormData) {
   redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : `${label} attribution updated.`))
 }
 
+const LEAD_HOME = { setter: '/setter', dm_setter: '/dm', triager: '/triager' } as const
+const leadRole = (formData: FormData) => {
+  const r = String(formData.get('role'))
+  return r === 'triager' || r === 'dm_setter' ? r : 'setter'
+}
+
 // A setter or triager logs a call they booked into a closer's calendar.
 export async function addLead(formData: FormData) {
-  const role = formData.get('role') === 'triager' ? 'triager' : 'setter'
+  const role = leadRole(formData)
   const { supabase, rep } = await requireRep(role)
   const today = await getToday()
   const date = dateField(formData, 'date', today) ?? today
-  const back = `/${role}?date=${date}`
+  const back = `${LEAD_HOME[role]}?date=${date}`
   const parsed = readLead(formData, date)
   if (parsed.error) redirect(withMsg(back, 'error', parsed.error))
   const { error } = await supabase
@@ -44,12 +50,28 @@ export async function addLead(formData: FormData) {
   redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : `Lead added: ${parsed.values!.name}.`))
 }
 
-export async function deleteLead(formData: FormData) {
-  const role = formData.get('role') === 'triager' ? 'triager' : 'setter'
+// Ticks or unticks one of the two handoff checkboxes on a lead.
+export async function setLeadFlag(formData: FormData) {
+  const role = leadRole(formData)
   const { supabase } = await requireRep(role, 'manager')
   const today = await getToday()
   const date = dateField(formData, 'date', today) ?? today
-  const back = `/${role}?date=${date}`
+  const back = `${LEAD_HOME[role]}?date=${date}`
+  const flag = formData.get('flag') === 'handoff_in_drive' ? 'handoff_in_drive' : 'group_chat_done'
+  const { error } = await supabase
+    .from('leads')
+    .update({ [flag]: formData.get('value') === 'true' })
+    .eq('id', String(formData.get('lead_id')))
+  if (error) redirect(withMsg(back, 'error', error.message))
+  redirect(`${back}#sets`)
+}
+
+export async function deleteLead(formData: FormData) {
+  const role = leadRole(formData)
+  const { supabase } = await requireRep(role, 'manager')
+  const today = await getToday()
+  const date = dateField(formData, 'date', today) ?? today
+  const back = `${LEAD_HOME[role]}?date=${date}`
   const { error } = await supabase.from('leads').delete().eq('id', String(formData.get('lead_id')))
   redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : 'Lead removed.'))
 }

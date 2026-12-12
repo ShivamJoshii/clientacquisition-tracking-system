@@ -55,7 +55,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
       .eq('report_date', date)
       .order('submitted_at'),
     supabase.from('closer_eod').select('confirmed_at').eq('closer_id', rep.id).eq('report_date', date).maybeSingle(),
-    supabase.from('reps').select('id, name').contains('roles', ['setter']).eq('active', true).order('name'),
+    supabase.from('reps').select('id, name').overlaps('roles', ['setter', 'dm_setter']).eq('active', true).order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['triager']).eq('active', true).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
     supabase.from('closer_calls').select('id, prospect_name, report_date').eq('closer_id', rep.id).is('outcome', null)

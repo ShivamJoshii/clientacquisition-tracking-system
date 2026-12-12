@@ -225,13 +225,11 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('tia@example.com', true)
   await page.fill('input[name=dials]', '40'); await page.fill('input[name=talk_minutes]', '75'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=conversations]', '8'); await page.fill('input[name=quality_convos]', '4'); await page.fill('input[name=disqualified]', '2'); await page.fill('input[name=sets_reported]', '2'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
-  const addLead = async (name, source, intent, closer) => {
+  const addLead = async (name, closer, chat = false) => {
     await page.fill('input[name=lead_name]', name)
-    await page.selectOption('select[name=source_id]', { label: source })
-    await page.selectOption('select[name=intent]', intent)
-    await page.fill('input[name=finances]', '$5k saved')
     await page.selectOption('select[name=closer_id]', { label: closer })
-    await page.fill('textarea[name=lead_notes]', 'Wants to start in January')
+    await page.fill('input[name=call_time]', '14:30')
+    if (chat) await page.check('input[name=group_chat_done]')
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Add lead")')])
     await page.waitForLoadState('networkidle')
   }
@@ -241,13 +239,19 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.goto(`${BASE}/setter`)
   await page.click('button:has-text("Add lead")')
   ok(page.url().includes('/setter') && !page.url().includes('ok=Lead'), 'A lead cannot be added without its details')
-  await addLead('Lena Lead', 'Webinar', 'high', 'Cole Closer')
-  await addLead('Mo Mistake', 'Meta ads', 'low', 'Cole Closer')
+  await addLead('Lena Lead', 'Cole Closer', true)
+  await addLead('Mo Mistake', 'Cole Closer')
   ok(await page.locator('.leads li').count() === 2, 'Setter sees the leads they booked today')
   ok(await page.locator('[data-sets=done]').count() === 1, 'Setter is told when every set has a person')
   await Promise.all([page.waitForNavigation(), page.click('button[aria-label="Remove Mo Mistake"]')])
   await page.waitForLoadState('networkidle')
   ok(await page.locator('.leads li').count() === 1, 'Setter can remove a lead added by mistake')
+  const lena = page.locator('.leads li:has-text("Lena Lead")')
+  ok((await lena.textContent()).includes('2:30 PM') && await lena.locator('[data-flag=group_chat_done][aria-checked=true]').count() === 1 && await lena.locator('[data-flag=handoff_in_drive][aria-checked=false]').count() === 1,
+    'A lead is just a name, a call time and the two handoff checkboxes')
+  await Promise.all([page.waitForNavigation(), lena.locator('[data-flag=handoff_in_drive]').click()])
+  await page.waitForLoadState('networkidle')
+  ok(await page.locator('.leads li:has-text("Lena Lead") [data-flag=handoff_in_drive][aria-checked=true]').count() === 1, 'A checkbox can be ticked later, once the handoff is done')
   await shot(page, '30-setter-leads')
 }
 {
@@ -261,8 +265,8 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const page = await login('cole@example.com', true)
   ok(await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'Closer finds the booked lead waiting as a pending call')
   await page.click('text=Lena Lead'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
-  ok((await page.locator('.lead-info').textContent()).includes('Webinar') && (await page.locator('.lead-info').textContent()).includes('$5k saved'),
-    'Closer sees source, intent, finances and notes before the call')
+  ok((await page.locator('.lead-info').textContent()).includes('2:30 PM') && (await page.locator('.lead-info').textContent()).includes('Handoff in Drive: done'),
+    'Closer sees the call time and the handoff checkboxes before the call')
   await shot(page, '31-closer-lead-call')
   await page.selectOption('select[name=outcome]', 'disqualified')
   await page.selectOption('select[name=quality]', '2')
@@ -281,10 +285,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(await tile('Sets booked') === '1', 'Sets booked is counted from leads')
   await page.click('.nav a:has-text("Leads")'); await page.waitForURL(/\/leads/); await page.settle()
   const row = page.locator('tbody tr:has-text("Lena Lead")')
-  ok(await row.count() === 1 && (await row.textContent()).includes('Webinar') && (await row.textContent()).includes('Tia Triager'),
-    'Manager sees the lead with its source and who booked it')
+  ok(await row.count() === 1 && (await row.textContent()).includes('Done') && (await row.textContent()).includes('Tia Triager'),
+    'Manager sees the lead with its handoff status and who booked it')
   await shot(page, '33-leads')
-  ok((await page.locator('.sources tbody tr:has-text("Webinar")').textContent()).includes('Webinar1'), 'Leads screen breaks results down by source')
   await page.goto(`${BASE}/performance`)
   await page.selectOption('select[name=rep]', { label: 'Tia Triager' }); await Promise.all([page.waitForNavigation(), page.click('button:has-text("Show")')])
   const stat = async (section, label) => (await page.locator(`section:has(h2:text-is("${section}")) .tile:has(span:text-is("${label}")) strong`).textContent())
@@ -300,10 +303,6 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok((await sender.textContent()).includes('50.0%'), 'Performance: closer sees which setter sent their DQs')
   await shot(page, '35-performance-closer')
   await page.goto(`${BASE}/admin`)
-  const add = page.locator('form:has(input[placeholder="New lead source"])')
-  await add.locator('input[name=name]').fill('YouTube')
-  await Promise.all([page.waitForNavigation(), add.locator('button').click()])
-  ok((await page.locator('.flash.ok').textContent()).includes('Lead source added: YouTube'), 'Manager adds a lead source')
   ok(await page.locator('.health li').count() >= 4 && (await page.locator('.health').textContent()).includes('No Discord ID for'), 'Admin shows system health and who cannot be tagged yet')
   const idForm = page.locator('form.discord-id:has-text("Sid Setter")')
   await idForm.locator('input[name=discord_user_id]').fill('not-a-number')
@@ -313,6 +312,34 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await Promise.all([page.waitForNavigation(), page.locator('form.discord-id:has-text("Sid Setter") button').click()])
   ok((await page.locator('.flash.ok').textContent()).includes('Discord ID saved'), 'Manager saves a Discord ID so the person gets tagged')
   await shot(page, '36-admin-health')
+}
+// DM setters: their own EOD, then the people behind each booked call
+{
+  const admin = await login('maya@example.com')
+  await admin.goto(`${BASE}/admin`)
+  const f = admin.locator('form:has(button:has-text("Add rep"))')
+  await f.locator('input[name=name]').fill('Dina DM'); await f.locator('input[name=email]').fill('dina@example.com')
+  await f.locator('input[name=roles][value=dm_setter]').check(); await f.locator('input[name=password]').fill(TEMP)
+  await Promise.all([admin.waitForNavigation(), f.locator('button').click()])
+  const page = await login('dina@example.com', true)
+  ok(page.url().includes('/dm'), 'DM setter lands on the DM setter EOD')
+  for (const [k, v] of [['new_messages', '40'], ['follow_ups', '25'], ['quality_convos', '9'], ['links_sent', '5'], ['calls_booked', '1']]) await page.fill(`input[name=${k}]`, v)
+  await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
+  ok((await page.locator('[data-sets=missing]').textContent()).includes('the 1 person'), 'DM setter is asked for the person behind the booked call')
+  await page.fill('input[name=lead_name]', 'Dee Em'); await page.selectOption('select[name=closer_id]', { label: 'Cole Closer' }); await page.fill('input[name=call_time]', '09:15')
+  await Promise.all([page.waitForNavigation(), page.click('button:has-text("Add lead")')]); await page.waitForLoadState('networkidle')
+  ok(await page.locator('[data-sets=done]').count() === 1, 'DM setter is done once the booked call has a person')
+  await shot(page, '40-dm-setter-eod')
+  await page.goto(`${BASE}/performance`); await page.settle()
+  const tile = async (label) => (await page.locator(`section:has(h2:text-is("As a DM setter")) .tile:has(span:text-is("${label}")) strong`).textContent())
+  ok(await tile('New messages') === '40' && await tile('Calls booked') === '1' && await tile('Link to booking rate') === '20.0%', 'Performance: DM setter numbers')
+  await admin.goto(`${BASE}/dashboard`); await admin.settle()
+  ok(await admin.locator('tr:has-text("Dina DM"):has-text("DM setter") .tag:text("Submitted")').count() === 1, 'Dashboard shows the DM setter as Submitted')
+  await admin.goto(`${BASE}/dashboard?tab=tracker`); await admin.settle()
+  ok(await admin.locator('table.tracker tr:has-text("Dina DM") td.cell.yes').count() === 1 && await admin.locator('table.tracker tr:has-text("Dina DM")').textContent().then((t) => t.includes('1 of 1')),
+    'EOD tracker shows who filed each day')
+  await shot(admin, '41-eod-tracker')
+  ok(await admin.evaluate(() => getComputedStyle(document.querySelector('.nav')).width === `${document.documentElement.clientWidth}px`), 'Navigation is a bar across the top, not a side menu')
 }
 // Reset password works and forces a new choice; the old one stops working
 {
