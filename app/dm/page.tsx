@@ -7,6 +7,7 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import DatePicker from '@/components/DatePicker'
 import LeadSection from '@/components/LeadSection'
+import { appLink, notifyEod } from '@/lib/notify'
 
 const FIELDS = [
   { name: 'new_messages', label: 'New messages', hint: 'New conversations you started or answered on WhatsApp and Instagram.' },
@@ -28,6 +29,7 @@ async function save(formData: FormData) {
     .from('dm_setter_eod')
     .upsert({ rep_id: rep.id, report_date: date, ...values, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
   const day = date as string
+  if (!error) await notifyEod({ role: 'dm_setter', name: rep.name, date: day, ...values, link: appLink(`/dm?date=${day}`) })
   redirect(`/dm?${q(error ? { date: day, error: error.message } : { date: day, ok: '1' })}${error || !values.calls_booked ? '' : '#sets'}`)
 }
 
