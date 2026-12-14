@@ -11,6 +11,7 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import DatePicker from '@/components/DatePicker'
 import CallForm from '@/components/CallForm'
+import { eocBody, notifyEoc } from '@/lib/notify'
 
 async function addCall(formData: FormData) {
   'use server'
@@ -26,6 +27,7 @@ async function addCall(formData: FormData) {
     triager_id: readTriager(formData),
     ...parsed.values,
   })
+  if (!error && parsed.values!.outcome) await notifyEoc(await eocBody(supabase, parsed.values!, rep.name, date))
   redirect(`/calls?${q(error ? { date, error: error.message } : { date, ok: 'Call saved.' })}`)
 }
 

@@ -1,0 +1,71 @@
+// Sends each saved EOD and each closer call outcome to Make, which posts it in #eod or #eoc
+// in the same format as the old Airtable forms. Discord only: nothing here touches GHL.
+//
+// Best effort, never in the way: an unset URL skips it, and a slow or failing webhook
+// is given up on after 4 seconds without failing the save the rep just made.
+
+type Payload = Record<string, string | number | null | undefined>
+
+async function send(url: string | undefined, body: Payload) {
+  if (!url) return
+  try {
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(4000),
+    })
+  } catch {
+    // The report is saved either way; the Discord post is a courtesy.
+  }
+}
+
+/** A link back to this app, when Netlify tells us the site address. */
+export function appLink(path: string) {
+  const site = (process.env.URL ?? '').replace(/\/+$/, '')
+  return site ? `${site}${path}` : undefined
+}
+
+export const notifyEod = (body: Payload & { role: 'setter' | 'dm_setter' | 'triager'; name: string; date: string }) =>
+  send(process.env.MAKE_EOD_WEBHOOK_URL, body)
+
+export const notifyEoc = (body: Payload & { prospect: string; outcome: string }) =>
+  send(process.env.MAKE_EOC_WEBHOOK_URL, body)
+
+type CallValues = {
+  prospect_name: string
+  outcome: string | null
+  cash_collected: number | null
+  quality: number | null
+  notes: string | null
+  dq_reason_id: string | null
+  next_call_date: string | null
+}
+
+/** The #eoc payload for a call that has an outcome: labels, not database values, and the DQ reason by name. */
+export async function eocBody(
+  supabase: { from: (table: string) => any },
+  v: CallValues,
+  closer: string,
+  date: string,
+  callId?: string,
+) {
+  const { outcomeLabel } = await import('@/lib/outcomes')
+  let reason: string | undefined
+  if (v.dq_reason_id) {
+    const { data } = await supabase.from('dq_reasons').select('name').eq('id', v.dq_reason_id).maybeSingle()
+    reason = data?.name ?? undefined
+  }
+  return {
+    prospect: v.prospect_name,
+    outcome: outcomeLabel(v.outcome),
+    quality: v.quality,
+    call_date: date,
+    closer,
+    cash: v.cash_collected === null ? undefined : v.cash_collected.toLocaleString('en-US'),
+    follow_up_date: v.next_call_date,
+    reason,
+    notes: v.notes,
+    link: appLink(callId ? `/calls/${callId}` : `/calls?date=${date}`),
+  }
+}

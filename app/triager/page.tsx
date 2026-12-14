@@ -7,6 +7,7 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import DatePicker from '@/components/DatePicker'
 import LeadSection from '@/components/LeadSection'
+import { appLink, notifyEod } from '@/lib/notify'
 
 const FIELDS = [
   { name: 'calls_on_calendar', label: 'Calls on calendar' },
@@ -24,9 +25,16 @@ async function save(formData: FormData) {
   if (!date || Object.values(v).some((n) => n === null)) back({ error: 'Enter whole numbers in every field.' })
   if (v.calls_held! > v.calls_on_calendar!) back({ error: 'Calls held cannot be more than calls on calendar.' })
   if (v.dq! > v.calls_held!) back({ error: 'DQ cannot be more than calls held.' })
-  const { error } = await supabase
+  const { data: saved, error } = await supabase
     .from('triager_eod')
     .upsert({ rep_id: rep.id, report_date: date, ...v, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
+    .select('pushed_to_closer')
+    .maybeSingle()
+  if (!error)
+    await notifyEod({
+      role: 'triager', name: rep.name, date: date as string, ...v, no_shows: v.calls_on_calendar! - v.calls_held!,
+      pushed_to_closer: saved?.pushed_to_closer ?? 0, link: appLink(`/triager?date=${date}`),
+    })
   back(error ? { error: error.message } : { ok: '1' })
 }
 

@@ -8,6 +8,7 @@ import { prettyTime } from '@/lib/leads'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import CallForm from '@/components/CallForm'
+import { eocBody, notifyEoc } from '@/lib/notify'
 
 async function updateCall(formData: FormData) {
   'use server'
@@ -16,9 +17,15 @@ async function updateCall(formData: FormData) {
   const date = String(formData.get('date'))
   const parsed = readCall(formData)
   if (parsed.error) redirect(`/calls/${id}?${q({ error: parsed.error })}`)
+  const { data: before } = await supabase.from('closer_calls').select('outcome, report_date, closer_id').eq('id', id).maybeSingle()
   // Edits the existing row, so totals never double-count. Setter and triager are not sent: only managers change them.
   const { error } = await supabase.from('closer_calls').update(parsed.values!).eq('id', id)
   if (error) redirect(`/calls/${id}?${q({ error: error.message })}`)
+  // #eoc hears about a call once per outcome: a notes edit or a re-save does not post again.
+  if (parsed.values!.outcome && parsed.values!.outcome !== before?.outcome) {
+    const { data: closer } = await supabase.from('reps').select('name').eq('id', before?.closer_id ?? '').maybeSingle()
+    await notifyEoc(await eocBody(supabase, parsed.values!, closer?.name ?? '', before?.report_date ?? date, id))
+  }
   redirect(`/calls?${q({ date, ok: 'Call updated.' })}`)
 }
 

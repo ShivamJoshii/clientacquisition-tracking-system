@@ -7,6 +7,7 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import DatePicker from '@/components/DatePicker'
 import LeadSection from '@/components/LeadSection'
+import { appLink, notifyEod } from '@/lib/notify'
 
 async function save(formData: FormData) {
   'use server'
@@ -33,6 +34,11 @@ async function save(formData: FormData) {
       { onConflict: 'rep_id,report_date' },
     )
   const day = date as string
+  if (!error)
+    await notifyEod({
+      role: 'setter', name: rep.name, date: day, dials, pickups, conversations, quality_convos, disqualified, talk_minutes,
+      sets: sets_reported, link: appLink(`/setter?date=${day}`),
+    })
   redirect(`/setter?${q(error ? { date: day, error: error.message } : { date: day, ok: '1' })}${error || !sets_reported ? '' : '#sets'}`)
 }
 
