@@ -586,4 +586,160 @@ select login('sam@example.com');
 select expect_error('Health check is managers only', $$select * from system_health()$$);
 reset role;
 
+-- ---------------------------------------------------------------------------
+-- Lead handoff and pipeline
+-- ---------------------------------------------------------------------------
+create function public.stage_of(p_name text) returns text language sql security definer set search_path = public as $$
+  select p.stage || '/' || coalesce(r.name, 'nobody') from pipeline p left join reps r on r.id = p.owner_id where p.name = p_name $$;
+grant execute on function public.stage_of(text) to authenticated;
+insert into reps (name, email, roles) values ('Dana DM', 'dana@example.com', '{dm_setter}')
+  on conflict do nothing;
+update reps set active = true where email = 'dana@example.com';
+update reps set roles = '{closer}' where email = 'cara@example.com';
+
+select login('sam@example.com');
+set role authenticated;
+insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Nora Noshow', '09:00', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com';
+reset role;
+select assert_eq('A booked lead sits with the closer', stage_of('Nora Noshow'), 'booked/Cara Closer');
+
+select login('cara@example.com');
+set role authenticated;
+update closer_calls set outcome = 'no_show' where prospect_name = 'Nora Noshow';
+reset role;
+select assert_eq('A no-show goes back to the setter who booked it', stage_of('Nora Noshow'), 'rebook/Sam Setter');
+select assert_eq('They get 72 hours to get a response',
+  (select due_at between now() + interval '71 hours 59 minutes' and now() + interval '72 hours 1 minute' from pipeline where name = 'Nora Noshow'), true);
+select assert_eq('The handoff is logged',
+  (select string_agg(from_stage || '>' || to_stage, ',' order by m.id) from pipeline_moves m join pipeline p on p.id = m.pipeline_id where p.name = 'Nora Noshow'),
+  'booked>rebook');
+
+select login('cara@example.com');
+set role authenticated;
+select expect_error('The closer cannot work a lead that went back to the setter',
+  $$select pipeline_contacted((select id from pipeline where name = 'Nora Noshow'))$$);
+select assert_eq('The closer still sees nothing of it once it left their list', (select count(*) from pipeline where name = 'Nora Noshow'), 0::bigint);
+select expect_error('Reps cannot edit the pipeline directly', $$update pipeline set stage = 'won'$$);
+reset role;
+
+select login('sam@example.com');
+set role authenticated;
+select assert_eq('The setter sees it on their list', (select count(*) from pipeline where name = 'Nora Noshow'), 1::bigint);
+select pipeline_contacted((select id from pipeline where name = 'Nora Noshow'));
+select assert_eq('Getting a response stops the 72-hour clock',
+  (select due_at is null and last_contact_at is not null from pipeline where name = 'Nora Noshow'), true);
+reset role;
+
+-- A DM setter's no-show, no response in 72 hours: to the phone setter with the fewest leads.
+select login('dana@example.com');
+set role authenticated;
+insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Dora Dialer', '11:00', current_rep_id(), 'dm_setter', id, team_today(), team_today() from reps where email = 'cara@example.com';
+select login('cara@example.com');
+update closer_calls set outcome = 'cancelled' where prospect_name = 'Dora Dialer';
+reset role;
+select assert_eq('A cancel goes back to the DM setter', stage_of('Dora Dialer'), 'rebook/Dana DM');
+truncate net.sent;
+select private.pipeline_tick();
+select assert_eq('The person who gets a lead back is told in Discord',
+  (select count(*) from net.sent where body->>'content' like '%New on your pipeline%Dana DM: Dora Dialer (Cancelled: back to who booked it)%'), 1::bigint);
+truncate net.sent;
+select private.pipeline_tick();
+select assert_eq('Under 12 hours left is not yet', (select count(*) from net.sent), 0::bigint);
+update pipeline set due_at = now() + interval '3 hours' where name = 'Dora Dialer';
+select private.pipeline_tick();
+select private.pipeline_tick();
+select assert_eq('One warning when under 12 hours are left',
+  (select count(*) from net.sent where body->>'content' like '%Under 12 hours%Dora Dialer%'), 1::bigint);
+update pipeline set due_at = now() - interval '1 minute' where name = 'Dora Dialer';
+update pipeline set stage = 'dialer', owner_id = (select id from reps where email = 'sam@example.com'), owner_role = 'setter'
+  where name in (select prospect_name from closer_calls where outcome = 'no_show' and prospect_name <> 'Nora Noshow');
+truncate net.sent;
+select private.pipeline_tick();
+select assert_eq('No response in 72 hours: on the dialer list of the phone setter with the fewest leads',
+  stage_of('Dora Dialer'), 'dialer/Sid Setter');
+select assert_eq('The new owner is tagged in Discord',
+  (select body->>'content' from net.sent) like '%New on your pipeline%<@111111111111111111> Sid Setter: Dora Dialer (No response in 72 hours)%', true);
+truncate net.sent;
+select private.pipeline_tick();
+select assert_eq('A move is announced once', (select count(*) from net.sent), 0::bigint);
+
+-- The dialer rebooks it with another closer and gets the credit.
+select login('sid@example.com');
+set role authenticated;
+select expect_error('A rebook needs a closer',
+  $$select pipeline_rebook((select id from pipeline where name = 'Dora Dialer'), current_rep_id(), team_today())$$);
+select pipeline_rebook((select id from pipeline where name = 'Dora Dialer'), (select id from reps where email = 'cole@example.com'), team_today() + 1);
+reset role;
+select assert_eq('Rebooked: back on a closer''s calendar', stage_of('Dora Dialer'), 'booked/Cole Closer');
+select assert_eq('The new call carries the dialer as the setter',
+  (select r.name from closer_calls c join reps r on r.id = c.setter_id where c.prospect_name = 'Dora Dialer' and c.outcome is null), 'Sid Setter');
+select assert_eq('The rebook keeps the lead tied to its call', (select count(*) from closer_calls c join leads l on l.id = c.lead_id where l.name = 'Dora Dialer'), 2::bigint);
+
+-- Qualified on the call: the closer owns it for 30 days, then the dialers get it.
+update closer_calls set report_date = team_today() where prospect_name = 'Dora Dialer' and outcome is null;
+select login('cole@example.com');
+set role authenticated;
+update closer_calls set outcome = 'pitched_not_closed', quality = 4 where prospect_name = 'Dora Dialer' and outcome is null;
+reset role;
+select assert_eq('Qualified: the closer owns it', stage_of('Dora Dialer'), 'closer/Cole Closer');
+select assert_eq('For 30 days',
+  (select due_at::date - now()::date from pipeline where name = 'Dora Dialer'), 30);
+update closer_calls set outcome = 'no_show', quality = null
+  where prospect_name = 'Dora Dialer' and report_date < team_today() and outcome = 'cancelled';
+select assert_eq('Editing an older call does not move the lead', stage_of('Dora Dialer'), 'closer/Cole Closer');
+update pipeline set due_at = now() - interval '1 minute' where name = 'Dora Dialer';
+select private.pipeline_tick();
+select assert_eq('Not closed in 30 days: back to the phone setter who rebooked it', stage_of('Dora Dialer'), 'dialer/Sid Setter');
+
+-- 30 days with no contact: out of the pipeline.
+update pipeline set stage_at = now() - interval '31 days', last_contact_at = now() - interval '31 days' where name = 'Dora Dialer';
+select private.pipeline_tick();
+select assert_eq('No contact in 30 days: dropped', stage_of('Dora Dialer'), 'dropped/Sid Setter');
+
+-- Lost and DQ
+select login('sam@example.com');
+set role authenticated;
+select expect_error('A DQ needs a reason', $$select pipeline_close((select id from pipeline where name = 'Nora Noshow'), 'dq')$$);
+select pipeline_close((select id from pipeline where name = 'Nora Noshow'), 'lost');
+select assert_eq('The owner can mark a lead lost', (select stage from pipeline where name = 'Nora Noshow'), 'lost');
+select expect_error('A closed lead cannot be rebooked',
+  $$select pipeline_rebook((select id from pipeline where name = 'Nora Noshow'), (select id from reps where email = 'cole@example.com'), team_today())$$);
+select expect_error('Only managers move leads between people',
+  $$select pipeline_assign((select id from pipeline where name = 'Nora Noshow'), current_rep_id())$$);
+reset role;
+
+-- Weekly cleanup counts leads with no contact in 7 days.
+update pipeline set stage = 'dialer', stage_at = now() - interval '8 days', last_contact_at = null where name = 'Nora Noshow';
+select assert_eq('A lead with no contact in 7 days is stale', pipeline_stale((select id from reps where email = 'sam@example.com')) >= 1, true);
+
+-- Managers
+select login('maya@example.com');
+set role authenticated;
+select pipeline_assign((select id from pipeline where name = 'Dora Dialer'), (select id from reps where email = 'sam@example.com'));
+select assert_eq('A manager can bring a dropped lead back onto someone''s dialer list', stage_of('Dora Dialer'), 'dialer/Sam Setter');
+select expect_error('A qualified lead only goes to a closer',
+  $$select pipeline_assign((select id from pipeline where stage = 'closer' limit 1), (select id from reps where email = 'sam@example.com'))$$);
+select assert_eq('The team view counts each rep''s open leads',
+  (select dialer >= 2 and stale >= 1 from pipeline_team() where rep_name = 'Sam Setter'), true);
+select login('sam@example.com');
+select expect_error('The team view is managers only', $$select * from pipeline_team()$$);
+reset role;
+
+-- A call a closer types in by hand joins the pipeline too.
+select login('cara@example.com');
+set role authenticated;
+insert into closer_calls (closer_id, report_date, prospect_name, setter_id)
+select current_rep_id(), team_today(), 'Hank Hand', id from reps where email = 'sid@example.com';
+select assert_eq('A hand-typed call is on the closer''s pipeline', stage_of('Hank Hand'), 'booked/Cara Closer');
+update closer_calls set outcome = 'no_show' where prospect_name = 'Hank Hand';
+select assert_eq('Its no-show goes to the setter the closer named', stage_of('Hank Hand'), 'rebook/Sid Setter');
+update closer_calls set outcome = null where prospect_name = 'Hank Hand';
+select assert_eq('Clearing the outcome puts it back with the closer', stage_of('Hank Hand'), 'booked/Cara Closer');
+select login('maya@example.com');
+delete from closer_calls where prospect_name = 'Hank Hand';
+reset role;
+select assert_eq('Removing the call removes it from the pipeline', (select count(*) from pipeline where name = 'Hank Hand'), 0::bigint);
+
 \echo 'All acceptance tests passed.'

@@ -9,6 +9,7 @@ import { outcomeLabel } from '@/lib/outcomes'
 import { money, time } from '@/lib/format'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
+import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import CallForm from '@/components/CallForm'
 import { eocBody, notifyEoc } from '@/lib/notify'
@@ -101,6 +102,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
       <main className="narrow">
         <h1>My calls</h1>
         <Flash ok={sp.ok} error={sp.error} />
+        {date === today && <CleanupNote supabase={supabase} repId={rep.id} today={today} />}
         {(overdue ?? []).length > 0 && (
           <div className="card stack needs">
             <h3>Needs an outcome <span className="tag pending">{overdue!.length}</span></h3>

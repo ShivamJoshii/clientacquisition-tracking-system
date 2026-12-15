@@ -391,6 +391,53 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await admin.goto(`${BASE}/leads`); await admin.settle()
   ok(await admin.locator('tbody tr:has-text("Dee Em")').count() === 1 && await admin.locator('tbody tr.by-closer:has-text("Dee Em")').count() === 0, 'The Leads page shows that lead once')
 }
+// Pipeline: a no-show goes back to the setter, who gets a response and rebooks it
+{
+  const page = await login('tia@example.com')
+  await page.goto(`${BASE}/pipeline`)
+  await shot(page, '50-pipeline-setter')
+  const row = page.locator('[data-stage=rebook] li[data-lead="Lena Lead"]')
+  ok(await row.count() === 1, 'A no-show comes back to the setter who booked it, under Needs a response')
+  { const t = await row.locator('.tag').first().textContent(); ok(/\d+h left/.test(t), 'It shows how long is left to get a response') }
+  ok(await page.locator('.target').count() === 1 && (await page.locator('.target').textContent()).includes('Aim for 100–150'), 'A phone setter sees their list size against 100 to 150')
+  await Promise.all([page.waitForNavigation(), row.locator('button[data-act=contacted]').click()]); await page.settle()
+  ok((await page.locator('[data-stage=rebook] li[data-lead="Lena Lead"] .tag').first().textContent()).includes('Responded'), 'Contacted stops the 72-hour clock')
+  const r2 = page.locator('[data-stage=rebook] li[data-lead="Lena Lead"]')
+  await r2.locator('summary:has-text("Rebook")').click()
+  await r2.locator('select[name=closer_id]').selectOption({ label: 'Cara Closer' })
+  await Promise.all([page.waitForNavigation(), r2.locator('button:has-text("Book the call")').click()]); await page.settle()
+  ok((await page.locator('body').textContent()).includes('booked with a closer again') && await page.locator('li[data-lead="Lena Lead"]').count() === 0, 'Rebooking moves it off their list')
+  const cara = await login('cara@example.com')
+  ok(await cara.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'The closer finds the rebooked call on today\'s list')
+  await cara.goto(`${BASE}/pipeline`)
+  ok(await cara.locator('[data-stage=booked] li[data-lead="Lena Lead"]').count() === 1 && (await cara.locator('.target').textContent()).includes('Aim for 10–15'), 'It is on the closer\'s pipeline as a booked call, against a 10 to 15 target')
+}
+// A DM setter marks a lead DQ; no target for DM setters
+{
+  const page = await login('dina@example.com')
+  await page.goto(`${BASE}/pipeline`)
+  ok(await page.locator('.target').count() === 0, 'DM setters have no list-size target')
+  const row = page.locator('li[data-lead="Dee Em"]')
+  ok(await row.count() === 1, 'The DM setter gets their no-show back')
+  await row.locator('summary:has-text("Lost / DQ")').click()
+  await row.locator('select[name=dq_reason_id]').selectOption({ label: 'No money' })
+  await Promise.all([page.waitForNavigation(), row.locator('button[data-act=dq]').click()]); await page.settle()
+  ok(await page.locator('li[data-lead="Dee Em"]').count() === 0 && (await page.locator('body').textContent()).includes('marked DQ'), 'Marking DQ takes it out of the pipeline')
+}
+// Managers see every rep's list size and the latest handoffs, and set the rules
+{
+  const admin = await login('maya@example.com')
+  await admin.goto(`${BASE}/pipeline`)
+  await shot(admin, '51-pipeline-team')
+  ok(await admin.locator('table[data-table=pipeline-team] tr:has-text("Tia Triager")').count() === 1, 'The team view lists each rep with their pipeline')
+  ok(await admin.locator('tr:has-text("Lena Lead"):has-text("Cara Closer")').count() >= 1, 'Latest handoffs show where each lead went')
+  await admin.goto(`${BASE}/admin`)
+  await admin.fill('form[data-form=pipeline-rules] input[name=rebook_hours]', '48')
+  await Promise.all([admin.waitForNavigation(), admin.click('button:has-text("Save pipeline rules")')]); await admin.settle()
+  ok((await admin.locator('body').textContent()).includes('Pipeline rules saved') && await admin.inputValue('input[name=rebook_hours]') === '48', 'A manager can change the response window')
+  await admin.fill('form[data-form=pipeline-rules] input[name=rebook_hours]', '72')
+  await Promise.all([admin.waitForNavigation(), admin.click('button:has-text("Save pipeline rules")')]); await admin.settle()
+}
 // Reset password works and forces a new choice; the old one stops working
 {
   const old = await signIn('sam@example.com', MINE)

@@ -5,6 +5,7 @@ import { count, dateField, q } from '@/lib/form'
 import { isDate, prettyDate } from '@/lib/dates'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
+import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import LeadSection from '@/components/LeadSection'
 import { appLink, notifyEod } from '@/lib/notify'
@@ -63,6 +64,7 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
           {prettyDate(date)} · {entry ? 'Already submitted. Saving again updates it.' : 'Not submitted yet.'}
         </p>
         <Flash ok={sp.ok === '1' ? `Saved for ${prettyDate(date)}.` : sp.ok} error={sp.error} />
+        {date === today && <CleanupNote supabase={supabase} repId={rep.id} today={today} />}
         <form action={save} className="card stack" key={date}>
           <label>
             Setter

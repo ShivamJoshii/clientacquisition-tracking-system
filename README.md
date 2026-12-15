@@ -11,6 +11,22 @@ A person can hold several roles (for example triager and setter); managers assig
 
 Stack: Next.js 16 (App Router) · Supabase (Postgres, email + password login, row level security) · Netlify.
 
+## Lead handoff and pipeline
+
+Every prospect a closer has a call with (a booked lead or a call typed in by hand) has one owner at a time, shown on **Pipeline**:
+
+| What happened | Who owns it next |
+| --- | --- |
+| Call booked | The closer |
+| No-show or cancel | Whoever booked it, for 72 hours to get a response. **Contacted** stops the clock. |
+| No response in 72 hours | A phone setter's dialer list (the booker if they are a phone setter, otherwise the one with the fewest leads) |
+| Qualified on the call (pitched, follow-up, completed) | The closer, for 30 days, then the dialer list |
+| Rebooked from the pipeline | The closer, with the person who rebooked it credited and getting it back on a no-show |
+| Closed Won, DQ, or marked Lost / DQ | Out of the pipeline |
+| 30 days with no contact | Dropped |
+
+A database job runs every 10 minutes: it applies the deadlines, tags new owners in Discord, warns 12 hours before a response window ends, and on Monday at 9 AM lists everyone with leads untouched for 7 days. On Mondays a rep's first EOD is refused until each of those is marked Contacted, Lost or DQ. Managers see list sizes against each role's target (phone setters 100–150, closers 10–15, triagers 20–25, DM setters none) and every handoff, can move leads between people, and change all of these numbers on Admin.
+
 ## How the numbers work
 
 Every total is calculated in the database (`supabase/migrations/…_eod_tracker.sql`) from individual entries. Nothing is typed in as a total.

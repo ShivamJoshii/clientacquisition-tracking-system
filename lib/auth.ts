@@ -18,6 +18,7 @@ export const SCREENS: { role: Role; href: string; label: string }[] = [
   { role: 'triager', href: '/triager', label: 'Triager EOD' },
 ]
 export const PERFORMANCE = { href: '/performance', label: 'Performance' }
+export const PIPELINE = { href: '/pipeline', label: 'Pipeline' }
 
 export const home = (rep: Pick<Rep, 'roles'>) =>
   SCREENS.find((s) => rep.roles.includes(s.role))?.href ?? '/login?error=not-on-list'
