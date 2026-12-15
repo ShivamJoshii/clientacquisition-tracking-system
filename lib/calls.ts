@@ -40,4 +40,6 @@ const optionalId = (formData: FormData, key: string) => {
   return v === '' ? null : v
 }
 export const readSetter = (formData: FormData) => optionalId(formData, 'setter_id')
+// The source dropdown is only on calls a closer adds by hand; undefined leaves a stored source alone.
+export const readSource = (formData: FormData) => (formData.has('source_id') ? optionalId(formData, 'source_id') : undefined)
 export const readTriager = (formData: FormData) => optionalId(formData, 'triager_id')

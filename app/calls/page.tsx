@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation'
 import { getSettings, getToday, requireRep } from '@/lib/auth'
 import { dateField, q } from '@/lib/form'
 import { addDays, isDate, prettyDate } from '@/lib/dates'
-import { readCall, readSetter, readTriager } from '@/lib/calls'
+import { readCall, readSetter, readSource, readTriager } from '@/lib/calls'
 import { outcomeLabel } from '@/lib/outcomes'
 import { money, time } from '@/lib/format'
 import Nav from '@/components/Nav'
@@ -25,10 +25,13 @@ async function addCall(formData: FormData) {
     report_date: date,
     setter_id: readSetter(formData),
     triager_id: readTriager(formData),
+    source_id: readSource(formData) ?? null,
     ...parsed.values,
   })
-  if (!error && parsed.values!.outcome) await notifyEoc(await eocBody(supabase, parsed.values!, rep.name, date))
-  redirect(`/calls?${q(error ? { date, error: error.message } : { date, ok: 'Call saved.' })}`)
+  if (!error && parsed.values!.outcome) await notifyEoc(await eocBody(supabase, parsed.values!, rep.name, date > today ? today : date))
+  // A result recorded on a later day's call lands on today, the day it happened.
+  const landed = !error && parsed.values!.outcome && date > today ? today : date
+  redirect(`/calls?${q(error ? { date, error: error.message } : { date: landed, ok: landed === date ? 'Call saved.' : 'Call saved on today, since it already has a result.' })}`)
 }
 
 async function confirmEod(formData: FormData) {
@@ -49,10 +52,10 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
   const horizon = addDays(today, 365)
   const date = isDate(sp.date) && sp.date <= horizon ? sp.date : today
 
-  const [{ data: calls }, { data: eod }, { data: setters }, { data: triagers }, { data: reasons }, { data: overdue }, { count: upcoming }] = await Promise.all([
+  const [{ data: calls }, { data: eod }, { data: setters }, { data: triagers }, { data: reasons }, { data: overdue }, { count: upcoming }, { data: sources }] = await Promise.all([
     supabase
       .from('closer_calls')
-      .select('id, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, notes, submitted_at, lead_id')
+      .select('id, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, notes, submitted_at, lead_id, source_id')
       .eq('closer_id', rep.id)
       .eq('report_date', date)
       .order('submitted_at'),
@@ -64,6 +67,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
       .lt('report_date', today).order('report_date').limit(50),
     supabase.from('closer_calls').select('id', { count: 'exact', head: true }).eq('closer_id', rep.id).is('outcome', null)
       .gt('report_date', today),
+    supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
   ])
   const pendingToday = (calls ?? []).filter((c) => !c.outcome).length
   const setterName = (id: string | null) => setters?.find((s) => s.id === id)?.name ?? 'Unassigned'
@@ -107,6 +111,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
                     <span className="small muted">
                       Setter: {setterName(c.setter_id)}
                       {c.triager_id && ` · Triager: ${triagerName(c.triager_id)}`}
+                      {c.source_id && ` · Source: ${sources?.find((x) => x.id === c.source_id)?.name ?? 'Other'}`}
                       {c.quality && ` · Quality ${c.quality}/5`}
                       {c.outcome === 'closed_won' && ` · ${money(c.cash_collected)}`} · {time(c.submitted_at, settings.time_zone)}
                     </span>
@@ -121,7 +126,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
               EOD confirmed for {prettyDate(date)} at {time(eod.confirmed_at, settings.time_zone)}.
             </p>
           ) : date > today ? (
-            <p className="muted small">These calls are booked for a later day. Record outcomes once they happen.</p>
+            <p className="muted small">These calls are booked for a later day. If one happens early, tap it and record the outcome: it moves to today.</p>
           ) : (
             <form action={confirmEod}>
               <input type="hidden" name="date" value={date} />
@@ -137,7 +142,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
         </div>
 
         <h2>Add a call that is not on the list</h2>
-        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} reasons={reasons ?? []} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
+        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} reasons={reasons ?? []} sources={sources ?? []} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
       </main>
     </>
   )

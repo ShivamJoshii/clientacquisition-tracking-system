@@ -8,6 +8,7 @@ type Props = {
   setters: Person[]
   triagers: Person[]
   reasons: Person[]
+  sources?: Person[]
   date: string
   submitLabel: string
   lockAttribution?: boolean
@@ -23,6 +24,7 @@ type Props = {
     dq_reason_id?: string | null
     next_call_date?: string | null
     lead_id?: string | null
+    source_id?: string | null
   }
 }
 
@@ -52,7 +54,7 @@ function PersonPicker({ name, label, people, value, empty, locked }: {
   )
 }
 
-export default function CallForm({ action, setters, triagers, reasons, date, submitLabel, lockAttribution, call }: Props) {
+export default function CallForm({ action, setters, triagers, reasons, sources, date, submitLabel, lockAttribution, call }: Props) {
   const [outcome, setOutcome] = useState(call?.outcome ?? '')
   return (
     <form action={action} className="card stack">
@@ -66,6 +68,21 @@ export default function CallForm({ action, setters, triagers, reasons, date, sub
         empty="Unknown / Unassigned" locked={lockAttribution} />
       <PersonPicker name="triager_id" label="Triager responsible" people={triagers} value={call?.triager_id ?? null}
         empty="No triager / Unknown" locked={lockAttribution} />
+      {sources && sources.length > 0 && !call?.lead_id && (
+        <label>
+          Source
+          <select name="source_id" defaultValue={call?.source_id ?? ''} required>
+            <option value="" disabled>
+              Where did this lead come from?
+            </option>
+            {sources.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {lockAttribution && <span className="small muted">Only a manager can change who set or triaged this call.</span>}
       <label>
         Outcome

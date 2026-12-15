@@ -378,6 +378,8 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
         )}
         <p className="muted small">Some calls really have no triager; leave those as No triager. To correct a call that already has both, open the closer from the dashboard.</p>
 
+        <PickList list="lead_sources" title="Lead sources" items={sources ?? []}
+          hint="Closers pick one of these for every call they add by hand. Untick Active to retire a source without losing its history." />
         <PickList list="dq_reasons" title="DQ reasons" items={reasons ?? []}
           hint="Closers pick one of these when they mark a call Disqualified." />
 

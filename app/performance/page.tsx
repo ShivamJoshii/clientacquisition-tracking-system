@@ -43,8 +43,81 @@ function Stat({ label, value, team, note }: { label: string; value: string; team
   )
 }
 
-export default async function Performance({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
-  const sp = await searchParams
+const withExtra = (days: Row[] | null, extra: Row[] | null, prefix: string) => {
+  const byDay = new Map((extra ?? []).map((f: Row) => [f.day, f]))
+  return (days ?? []).map((d: Row) => {
+    const f = byDay.get(d.day) ?? {}
+    return { ...d, ...Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'day').map(([k, v]) => [`${prefix}${k}`, v])) }
+  })
+}
+const hours = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`)
+const quality = (s: number, n: number) => (n > 0 ? (s / n).toFixed(1) : '–')
+type Total = (k: string) => number
+
+// Side-by-side columns when several people are picked: one table per role.
+const COMPARE: { role: Role; title: string; cols: [string, (t: Total) => string][]; charts: [string, string, boolean?][] }[] = [
+  {
+    role: 'setter', title: 'Setters',
+    cols: [
+      ['Dials', (t) => num(t('dials'))],
+      ['Talk time', (t) => hours(t('f_talk_minutes'))],
+      ['Connect rate', (t) => pct(rate(t('pickups'), t('dials_tracked')))],
+      ['Conversation rate', (t) => pct(rate(t('f_conversations'), t('f_connects')))],
+      ['Qualified rate', (t) => pct(rate(t('f_qualified'), t('f_conversations')))],
+      ['Sets', (t) => num(t('sets_booked'))],
+      ['Show rate', (t) => pct(rate(t('s_showed'), t('s_reported')))],
+      ['DQ rate', (t) => pct(rate(t('s_dq'), t('s_reported')))],
+      ['Closes', (t) => num(t('s_closed'))],
+      ['Lead quality', (t) => quality(t('s_quality_sum'), t('s_rated'))],
+    ],
+    charts: [['Dials', 'dials'], ['Sets', 'sets_booked']],
+  },
+  {
+    role: 'dm_setter', title: 'DM setters',
+    cols: [
+      ['New messages', (t) => num(t('m_new_messages'))],
+      ['Follow ups', (t) => num(t('m_follow_ups'))],
+      ['Quality conversations', (t) => num(t('m_quality_convos'))],
+      ['Links sent', (t) => num(t('m_links_sent'))],
+      ['Calls booked', (t) => num(t('m_calls_booked'))],
+      ['Link to booking', (t) => pct(rate(t('m_calls_booked'), t('m_links_sent')))],
+      ['Show rate', (t) => pct(rate(t('s_showed'), t('s_reported')))],
+      ['Closes', (t) => num(t('s_closed'))],
+    ],
+    charts: [['New messages', 'm_new_messages'], ['Calls booked', 'm_calls_booked']],
+  },
+  {
+    role: 'triager', title: 'Triagers',
+    cols: [
+      ['On calendar', (t) => num(t('t_on_calendar'))],
+      ['No-show rate', (t) => pct(rate(t('t_on_calendar') - t('t_held'), t('t_on_calendar')))],
+      ['DQ rate on own calls', (t) => pct(rate(t('t_dq'), t('t_held')))],
+      ['Pushed to closers', (t) => num(t('t_pushed'))],
+      ["Pushed leads the closer DQ'd", (t) => pct(rate(t('g_dq'), t('g_reported')))],
+      ['Show rate with closer', (t) => pct(rate(t('g_showed'), t('g_reported')))],
+      ['Closes', (t) => num(t('g_closed'))],
+      ['Lead quality', (t) => quality(t('g_quality_sum'), t('g_rated'))],
+    ],
+    charts: [['Calls held', 't_held'], ['Pushed to closers', 't_pushed']],
+  },
+  {
+    role: 'closer', title: 'Closers',
+    cols: [
+      ['Calls reported', (t) => num(t('c_reported'))],
+      ['Show rate', (t) => pct(rate(t('c_showed'), t('c_reported')))],
+      ['Close rate', (t) => pct(rate(t('c_closed'), t('c_showed')))],
+      ['DQ rate', (t) => pct(rate(t('c_dq'), t('c_reported')))],
+      ['Closes', (t) => num(t('c_closed'))],
+      ['Cash collected', (t) => money(t('c_cash'))],
+    ],
+    charts: [['Closes', 'c_closed'], ['Cash collected', 'c_cash', true]],
+  },
+]
+
+export default async function Performance({ searchParams }: { searchParams: Promise<Record<string, string | string[]>> }) {
+  const raw = await searchParams
+  const sp = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v])) as Record<string, string>
+  const picked = ([] as string[]).concat(raw.rep ?? [])
   const { supabase, rep: me } = await requireRep()
   const isManager = me.roles.includes('manager')
   const today = await getToday()
@@ -53,9 +126,12 @@ export default async function Performance({ searchParams }: { searchParams: Prom
     ? await supabase.from('reps').select('id, name, roles, active').order('name')
     : { data: null }
   const reporting = (people ?? []).filter((p: Row) => p.roles.some((r: Role) => r !== 'manager'))
+  // A manager can tick several people; up to 8 are compared side by side.
+  const chosen: Row[] = isManager ? reporting.filter((p: Row) => picked.includes(p.id)).slice(0, 8) : []
   const person: Row | undefined = isManager
-    ? (reporting.find((p: Row) => p.id === sp.rep) ?? (me.roles.some((r) => r !== 'manager') ? me : reporting[0]))
+    ? (chosen[0] ?? (me.roles.some((r) => r !== 'manager') ? me : reporting[0]))
     : me
+  const shown: Row[] = chosen.length > 1 ? chosen : person ? [person] : []
 
   const period = PERIODS.find((p) => p.key === sp.period)
   const custom = sp.period === 'custom' && isDate(sp.from) && isDate(sp.to) && sp.from <= sp.to
@@ -64,7 +140,11 @@ export default async function Performance({ searchParams }: { searchParams: Prom
   const periodKey = custom ? 'custom' : (period ?? PERIODS[1]).key
   const span = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1
   const by = span <= 31 ? 'day' : span <= 120 ? 'week' : 'month'
-  const link = (p: Record<string, string>) => `/performance?${new URLSearchParams({ ...(person && isManager ? { rep: person.id } : {}), ...p })}`
+  const link = (p: Record<string, string>) => {
+    const q = new URLSearchParams(p)
+    if (isManager) for (const x of shown) q.append('rep', x.id)
+    return `/performance?${q}`
+  }
 
   if (!person) {
     return (
@@ -78,39 +158,37 @@ export default async function Performance({ searchParams }: { searchParams: Prom
     )
   }
   const roles: Role[] = person.roles
-  const [{ data: mine, error }, { data: team }, { data: senders }, { data: myFunnel }, { data: teamFunnel }, { data: myDm }, { data: teamDm }] = await Promise.all([
-    supabase.rpc('perf_daily', { p_rep: person.id, p_from: from, p_to: to }),
-    supabase.rpc('perf_daily', { p_rep: null, p_from: from, p_to: to }),
-    roles.includes('closer')
-      ? supabase.rpc('perf_senders', { p_rep: person.id, p_from: from, p_to: to })
-      : Promise.resolve({ data: [] as Row[] }),
-    supabase.rpc('perf_setter_funnel', { p_rep: person.id, p_from: from, p_to: to }),
-    supabase.rpc('perf_setter_funnel', { p_rep: null, p_from: from, p_to: to }),
-    supabase.rpc('perf_dm_daily', { p_rep: person.id, p_from: from, p_to: to }),
-    supabase.rpc('perf_dm_daily', { p_rep: null, p_from: from, p_to: to }),
-  ])
-  // Setter funnel numbers ride along on each day with an f_ prefix.
-  const withExtra = (days: Row[] | null, extra: Row[] | null, prefix: string) => {
-    const byDay = new Map((extra ?? []).map((f: Row) => [f.day, f]))
-    return (days ?? []).map((d: Row) => {
-      const f = byDay.get(d.day) ?? {}
-      return { ...d, ...Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'day').map(([k, v]) => [`${prefix}${k}`, v])) }
-    })
+  // Setter funnel numbers ride along on each day with an f_ prefix, DM setter numbers with m_.
+  const load = async (id: string | null) => {
+    const args = { p_rep: id, p_from: from, p_to: to }
+    const [{ data: daily, error }, { data: funnel }, { data: dm }] = await Promise.all([
+      supabase.rpc('perf_daily', args),
+      supabase.rpc('perf_setter_funnel', args),
+      supabase.rpc('perf_dm_daily', args),
+    ])
+    return { rows: withExtra(withExtra(daily, funnel, 'f_'), dm, 'm_') as Day[], error }
   }
-  const rows = withExtra(withExtra(mine, myFunnel, 'f_'), myDm, 'm_') as Day[]
-  const all = withExtra(withExtra(team, teamFunnel, 'f_'), teamDm, 'm_') as Day[]
-  const hours = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`)
+  const [team, senders, ...loaded] = await Promise.all([
+    load(null),
+    shown.length === 1 && roles.includes('closer')
+      ? supabase.rpc('perf_senders', { p_rep: person.id, p_from: from, p_to: to }).then((r) => r.data as Row[] | null)
+      : Promise.resolve([] as Row[]),
+    ...shown.map((x) => load(x.id)),
+  ])
+  const error = loaded.find((l) => l.error)?.error ?? team.error
+  const rows = loaded[0].rows
+  const all = team.rows
   const groups = buckets(rows, by)
   const series = (k: string) => groups.map((g) => ({ label: g.label, hint: g.hint, value: sum(g.days, k) }))
   const t = (k: string) => sum(rows, k)
   const a = (k: string) => sum(all, k)
-  const quality = (s: number, n: number) => (n > 0 ? (s / n).toFixed(1) : '–')
+  const comparing = shown.length > 1
 
   return (
     <>
       <Nav rep={me} active="/performance" />
       <main className="wide">
-        <h1>{isManager ? `${person.name}` : 'My performance'}</h1>
+        <h1>{!isManager ? 'My performance' : comparing ? `Comparing ${shown.length} people` : person.name}</h1>
         <div className="filters">
           <div className="pills">
             {PERIODS.map((p) => (
@@ -119,11 +197,20 @@ export default async function Performance({ searchParams }: { searchParams: Prom
           </div>
           <form className="custom" method="get">
             {isManager && (
-              <select name="rep" defaultValue={person.id} aria-label="Person">
-                {reporting.map((p: Row) => (
-                  <option key={p.id} value={p.id}>{p.name}{p.active ? '' : ' (inactive)'}</option>
-                ))}
-              </select>
+              <details className="people" data-menu>
+                <summary aria-label="People">
+                  {comparing ? `${shown.length} people` : person.name}
+                </summary>
+                <div className="menu">
+                  <span className="small muted">Tick one person, or several to compare.</span>
+                  {reporting.map((p: Row) => (
+                    <label key={p.id} className="tick">
+                      <input type="checkbox" name="rep" value={p.id} defaultChecked={shown.some((x) => x.id === p.id)} />
+                      <span>{p.name}{p.active ? '' : ' (inactive)'}</span>
+                    </label>
+                  ))}
+                </div>
+              </details>
             )}
             <input type="hidden" name="period" value="custom" />
             <input type="date" name="from" defaultValue={from} max={today} aria-label="From" />
@@ -136,7 +223,46 @@ export default async function Performance({ searchParams }: { searchParams: Prom
         </p>
         {error && <p className="flash err">{error.message}</p>}
 
-        {roles.includes('setter') && (
+        {comparing && COMPARE.filter((c) => shown.some((x) => x.roles.includes(c.role))).map((c) => {
+          const members = shown.map((x, i) => ({ x, t: ((k: string) => sum(loaded[i].rows, k)) as Total })).filter((m) => m.x.roles.includes(c.role))
+          return (
+            <section key={c.role} className="compare">
+              <h2>{c.title}</h2>
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Person</th>
+                      {c.cols.map(([label]) => <th key={label}>{label}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {members.map((m) => (
+                      <tr key={m.x.id}>
+                        <td><Link href={`/performance?${new URLSearchParams({ rep: m.x.id, period: periodKey, ...(custom ? { from, to } : {}) })}`}>{m.x.name}</Link></td>
+                        {c.cols.map(([label, f]) => <td key={label}>{f(m.t)}</td>)}
+                      </tr>
+                    ))}
+                    <tr className="unassigned">
+                      <td>Whole team</td>
+                      {c.cols.map(([label, f]) => <td key={label}>{f(a)}</td>)}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              {members.length > 1 && (
+                <div className="charts">
+                  {c.charts.map(([title, key, isMoney]) => (
+                    <BarChart key={key} title={`${title} by person`} format={isMoney ? money : undefined}
+                      points={members.map((m) => ({ label: String(m.x.name).split(' ')[0], hint: m.x.name, value: m.t(key) }))} />
+                  ))}
+                </div>
+              )}
+            </section>
+          )
+        })}
+
+        {!comparing && roles.includes('setter') && (
           <section>
             <h2>As a setter</h2>
             <div className="tiles">
@@ -164,7 +290,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
           </section>
         )}
 
-        {roles.includes('dm_setter') && (
+        {!comparing && roles.includes('dm_setter') && (
           <section>
             <h2>As a DM setter</h2>
             <div className="tiles">
@@ -187,7 +313,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
           </section>
         )}
 
-        {roles.includes('triager') && (
+        {!comparing && roles.includes('triager') && (
           <section>
             <h2>As a triager</h2>
             <div className="tiles">
@@ -209,7 +335,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
           </section>
         )}
 
-        {roles.includes('closer') && (
+        {!comparing && roles.includes('closer') && (
           <section>
             <h2>As a closer</h2>
             <div className="tiles">
