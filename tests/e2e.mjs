@@ -290,6 +290,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const row = page.locator('tbody tr:has-text("Lena Lead")')
   ok(await row.count() === 1 && (await row.textContent()).includes('Done') && (await row.textContent()).includes('Tia Triager'),
     'Manager sees the lead with its handoff status and who booked it')
+  const ned = page.locator('tbody tr.by-closer:has-text("Ned Noshow")')
+  ok(await ned.count() === 1 && (await ned.textContent()).includes('Added by closer') && (await ned.textContent()).includes('Meta ads') && (await ned.textContent()).includes('Cara Closer'),
+    'A call the closer typed in by hand is on the Leads page too, with its source')
   await shot(page, '33-leads')
   await page.goto(`${BASE}/performance`)
   const pick = async (...names) => {

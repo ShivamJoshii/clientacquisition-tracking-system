@@ -33,10 +33,45 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
   if (sp.closer) query = query.eq('closer_id', sp.closer)
   if (search) query = query.ilike('name', `%${search.replace(/[%_\\]/g, '\\$&')}%`)
 
-  const [{ data, error }, { data: reps }] = await Promise.all([
+  // Calls a closer typed in by hand have no lead behind them. They are listed here too, so every
+  // prospect the team spoke to is on one page.
+  const callCols =
+    'id, prospect_name, report_date, outcome, quality, follow_up_of, closer_id, setter_id, triager_id, ' +
+    'source:lead_sources(name), closer:reps!closer_calls_closer_id_fkey(name), setter:reps!closer_calls_setter_id_fkey(name), ' +
+    'triager:reps!closer_calls_triager_id_fkey(name), reason:dq_reasons(name)'
+  let manual = supabase
+    .from('closer_calls')
+    .select(callCols)
+    .is('lead_id', null)
+    .is('follow_up_of', null)
+    .gte('report_date', from)
+    .lte('report_date', to)
+    .order('report_date', { ascending: false })
+    .limit(500)
+  if (/^[0-9a-f-]{36}$/i.test(sp.booker ?? '')) manual = manual.or(`setter_id.eq.${sp.booker},triager_id.eq.${sp.booker}`)
+  if (sp.closer) manual = manual.eq('closer_id', sp.closer)
+  if (search) manual = manual.ilike('prospect_name', `%${search.replace(/[%_\\]/g, '\\$&')}%`)
+
+  const [{ data, error }, { data: reps }, { data: typed, error: typedError }, { data: later }] = await Promise.all([
     query,
     supabase.from('reps').select('id, name, roles').order('name'),
+    manual,
+    supabase
+      .from('closer_calls')
+      .select('id, report_date, outcome, quality, follow_up_of, reason:dq_reasons(name)')
+      .is('lead_id', null)
+      .not('follow_up_of', 'is', null)
+      .gte('report_date', from)
+      .limit(2000),
   ])
+  // A follow-up on a hand-typed call replaces it as the lead's current standing.
+  const next = new Map<string, Row>(((later ?? []) as Row[]).map((c) => [c.follow_up_of, c]))
+  const current = (c: Row) => {
+    let at = c
+    for (let i = 0; i < 20 && next.has(at.id); i++) at = next.get(at.id) as Row
+    return at
+  }
+  const manualRows = ((typed ?? []) as unknown as Row[]).map((c) => ({ call: c, now: current(c) }))
   const rate = (a: number, b: number) => (Number(b) > 0 ? pct(Number(a) / Number(b)) : '–')
   const leads = (data ?? []) as Row[]
   const bookers = (reps ?? []).filter((r: Row) => r.roles.includes('setter') || r.roles.includes('dm_setter') || r.roles.includes('triager'))
@@ -50,7 +85,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
       <Nav rep={rep} active="/leads" />
       <main className="wide">
         <h1>
-          Leads <span className="tag">{leads.length}</span>
+          Leads <span className="tag">{leads.length + manualRows.length}</span>
         </h1>
         <form className="card filters-form" method="get">
           <label>
@@ -88,9 +123,9 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
           </label>
           <button className="small-btn">Show</button>
         </form>
-        {error && <p className="flash err">{error.message}</p>}
-        {leads.length === 0 ? (
-          <p className="muted">No leads match. Setters and triagers add them on their EOD screens.</p>
+        {(error || typedError) && <p className="flash err">{(error ?? typedError)?.message}</p>}
+        {leads.length + manualRows.length === 0 ? (
+          <p className="muted">No leads match. Setters and triagers add them on their EOD screens, and closers when they add a call by hand.</p>
         ) : (
           <div className="scroll">
             <table>
@@ -130,6 +165,36 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                         {c?.reason?.name && <div className="small muted">{c.reason.name}</div>}
                       </td>
                       <td>{c?.quality ? `${c.quality}/5` : '–'}</td>
+                    </tr>
+                  )
+                })}
+                {manualRows.map(({ call: c, now }) => {
+                  const by = c.setter ? { id: c.setter_id, name: c.setter.name } : c.triager ? { id: c.triager_id, name: c.triager.name } : null
+                  return (
+                    <tr key={c.id} className="by-closer">
+                      <td>
+                        <strong>{c.prospect_name}</strong>
+                        <div className="small muted">Added by closer{c.source?.name ? ` · Source: ${c.source.name}` : ''}</div>
+                      </td>
+                      <td>–</td>
+                      <td>–</td>
+                      <td>
+                        {by ? (
+                          <>
+                            <Link href={`/dashboard/rep/${by.id}`}>{by.name}</Link> <span className="small muted">per closer</span>
+                          </>
+                        ) : (
+                          <span className="muted">Nobody credited</span>
+                        )}
+                      </td>
+                      <td className="nowrap">{prettyDate(c.report_date)}</td>
+                      <td><Link href={`/dashboard/rep/${c.closer_id}`}>{c.closer?.name}</Link></td>
+                      <td className="nowrap">{prettyDate(now.report_date)}</td>
+                      <td>
+                        <span className={`tag ${now.outcome ?? 'pending'}`}>{outcomeLabel(now.outcome ?? null)}</span>
+                        {now.reason?.name && <div className="small muted">{now.reason.name}</div>}
+                      </td>
+                      <td>{now.quality ? `${now.quality}/5` : '–'}</td>
                     </tr>
                   )
                 })}
