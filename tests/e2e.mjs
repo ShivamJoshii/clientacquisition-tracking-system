@@ -290,6 +290,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const row = page.locator('tbody tr:has-text("Lena Lead")')
   ok(await row.count() === 1 && (await row.textContent()).includes('Done') && (await row.textContent()).includes('Tia Triager'),
     'Manager sees the lead with its handoff status and who booked it')
+  const ned = page.locator('tbody tr.by-closer:has-text("Ned Noshow")')
+  ok(await ned.count() === 1 && (await ned.textContent()).includes('Added by closer') && (await ned.textContent()).includes('Meta ads') && (await ned.textContent()).includes('Cara Closer'),
+    'A call the closer typed in by hand is on the Leads page too, with its source')
   await shot(page, '33-leads')
   await page.goto(`${BASE}/performance`)
   const pick = async (...names) => {
@@ -373,6 +376,20 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(await page.locator('.calls li:has-text("Lena Lead")').count() >= 1 && await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 0, 'The early call shows on today\'s list with its result')
   await page.goto(`${BASE}/calls?date=${d}`)
   ok(await page.locator('.calls li:has-text("Lena Lead")').count() === 0, 'The later day no longer lists that call')
+}
+// Typing the name of someone already booked fills that booking instead of adding a second call
+{
+  const page = await login('cole@example.com')
+  ok(await page.locator('datalist#booked-names option[value="Dee Em"]').count() === 1, 'People already booked for the closer are suggested as they type')
+  await page.fill('input[name=prospect_name]', 'dee em')
+  await page.selectOption('select[name=source_id]', { label: 'Webinar' })
+  await page.selectOption('select[name=outcome]', 'no_show')
+  await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save call")')]); await page.settle()
+  ok((await page.locator('body').textContent()).includes('already booked for you') && await page.locator('.calls li:has-text("Dee Em")').count() === 1
+    && await page.locator('.calls li:has-text("Dee Em") .tag.pending').count() === 0, 'A typed name that matches a booked lead puts the result on that lead, not on a new call')
+  const admin = await login('maya@example.com')
+  await admin.goto(`${BASE}/leads`); await admin.settle()
+  ok(await admin.locator('tbody tr:has-text("Dee Em")').count() === 1 && await admin.locator('tbody tr.by-closer:has-text("Dee Em")').count() === 0, 'The Leads page shows that lead once')
 }
 // Reset password works and forces a new choice; the old one stops working
 {

@@ -9,6 +9,7 @@ type Props = {
   triagers: Person[]
   reasons: Person[]
   sources?: Person[]
+  booked?: string[]
   date: string
   submitLabel: string
   lockAttribution?: boolean
@@ -54,7 +55,7 @@ function PersonPicker({ name, label, people, value, empty, locked }: {
   )
 }
 
-export default function CallForm({ action, setters, triagers, reasons, sources, date, submitLabel, lockAttribution, call }: Props) {
+export default function CallForm({ action, setters, triagers, reasons, sources, booked, date, submitLabel, lockAttribution, call }: Props) {
   const [outcome, setOutcome] = useState(call?.outcome ?? '')
   return (
     <form action={action} className="card stack">
@@ -62,7 +63,18 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
       {call && <input type="hidden" name="id" value={call.id} />}
       <label>
         Prospect name
-        <input name="prospect_name" required maxLength={200} defaultValue={call?.prospect_name} readOnly={!!call?.lead_id} />
+        <input name="prospect_name" required maxLength={200} defaultValue={call?.prospect_name} readOnly={!!call?.lead_id}
+          list={booked?.length ? 'booked-names' : undefined} autoComplete="off" />
+        {!!booked?.length && (
+          <>
+            <datalist id="booked-names">
+              {booked.map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
+            <span className="small muted">Start typing: people already booked for you are suggested, and their result goes on that booking.</span>
+          </>
+        )}
       </label>
       <PersonPicker name="setter_id" label="Setter responsible" people={setters} value={call?.setter_id ?? null}
         empty="Unknown / Unassigned" locked={lockAttribution} />
