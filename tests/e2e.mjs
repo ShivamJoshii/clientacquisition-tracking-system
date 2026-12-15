@@ -115,6 +115,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const add = async (name, setter, outcome, cash, triager, quality) => {
     await page.fill('input[name=prospect_name]', name)
     await page.selectOption('select[name=setter_id]', { label: setter })
+    await page.selectOption('select[name=source_id]', { label: name === 'Ned Noshow' ? 'Meta ads' : 'Webinar' })
     if (triager) await page.selectOption('select[name=triager_id]', { label: triager })
     await page.selectOption('select[name=outcome]', outcome)
     if (quality) await page.selectOption('select[name=quality]', String(quality))
@@ -164,7 +165,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(await tile('Calls reported') === '4', 'Overview: 4 calls incl. unassigned')
   ok(await tile('Cash collected') === '$6,000', 'Overview: cash $6,000 after edit, not double-counted')
   ok(await page.locator('tr:has-text("Cole Closer") .tag.submitted').count() === 1, 'Zero-call closer shows Submitted')
-  ok(await page.locator('tr:has-text("Sid Setter") .tag.not_yet').count() === 1, 'Before cut-off, unreported setter shows Not yet')
+  // The default cut-off is 8 PM New York time, so the expected status depends on when the tests run.
+  const nyHour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date()))
+  ok(await page.locator(`tr:has-text("Sid Setter") .tag.${nyHour >= 20 ? 'missing' : 'not_yet'}`).count() === 1, 'An unreported setter shows Not yet before the cut-off and Missing after it')
   await shot(page, '10-dashboard-overview')
 
   await page.goto(`${BASE}/dashboard?range=today&tab=setters`)
@@ -257,7 +260,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('tia@example.com', true)
   await page.goto(`${BASE}/performance`)
-  ok(await page.locator('h1:text("My performance")').count() === 1 && await page.locator('select[name=rep]').count() === 0, 'A rep sees only their own performance')
+  ok(await page.locator('h1:text("My performance")').count() === 1 && await page.locator('details.people').count() === 0, 'A rep sees only their own performance')
   await page.goto(`${BASE}/performance?rep=anything`)
   ok(await page.locator('h1:text("My performance")').count() === 1, 'A rep cannot open someone else\'s performance')
 }
@@ -289,7 +292,13 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     'Manager sees the lead with its handoff status and who booked it')
   await shot(page, '33-leads')
   await page.goto(`${BASE}/performance`)
-  await page.selectOption('select[name=rep]', { label: 'Tia Triager' }); await Promise.all([page.waitForNavigation(), page.click('button:has-text("Show")')])
+  const pick = async (...names) => {
+    await page.click('details.people summary')
+    for (const box of await page.locator('details.people input[type=checkbox]:checked').all()) await box.uncheck()
+    for (const n of names) await page.locator(`details.people label:has-text("${n}") input`).check()
+    await Promise.all([page.waitForNavigation(), page.click('form.custom button:has-text("Show")')]); await page.settle()
+  }
+  await pick('Tia Triager')
   const stat = async (section, label) => (await page.locator(`section:has(h2:text-is("${section}")) .tile:has(span:text-is("${label}")) strong`).textContent())
   ok(await stat('As a setter', 'Dials') === '40' && await stat('As a setter', 'Connect rate') === '25.0%' && await stat('As a setter', 'Conversation rate') === '80.0%' && await stat('As a setter', 'Qualified rate') === '50.0%' && await stat('As a setter', 'Talk time') === '1h 15m',
     'Performance: setter dials, talk time, connect, conversation and qualified rates')
@@ -297,11 +306,16 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(await page.locator('figure.chart:has-text("Dials") svg .bar path').count() === 1, 'Performance: dials are drawn as a bar graph')
   ok(await page.locator('h2:text-is("As a triager")').count() === 1, 'Performance: a person with two roles gets a section for each')
   await shot(page, '34-performance-setter')
-  await page.selectOption('select[name=rep]', { label: 'Cara Closer' }); await Promise.all([page.waitForNavigation(), page.click('button:has-text("Show")')])
+  await pick('Cara Closer')
   ok(await stat('As a closer', 'Cash collected') === '$6,000', 'Performance: closer cash collected')
   const sender = page.locator('tbody tr:has-text("Sid Setter")')
   ok((await sender.textContent()).includes('50.0%'), 'Performance: closer sees which setter sent their DQs')
   await shot(page, '35-performance-closer')
+  await pick('Cara Closer', 'Cole Closer', 'Sam Setter')
+  ok(await page.locator('h1:text("Comparing 3 people")').count() === 1 && await page.locator('section.compare:has(h2:text-is("Closers")) .scroll tbody tr').count() === 3 && await page.locator('section.compare:has(h2:text-is("Setters")) .scroll tbody tr').count() === 2,
+    'Performance: several people can be ticked and compared side by side, with a team row')
+  ok((await page.locator('section.compare:has(h2:text-is("Closers")) .scroll tr:has-text("Cara Closer")').textContent()).includes('$6,000'), 'Comparison shows each closer\'s cash')
+  await shot(page, '37-performance-compare')
   await page.goto(`${BASE}/admin`)
   ok(await page.locator('.health li').count() >= 4 && (await page.locator('.health').textContent()).includes('No Discord ID for'), 'Admin shows system health and who cannot be tagged yet')
   const idForm = page.locator('form.discord-id:has-text("Sid Setter")')
@@ -335,11 +349,30 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(await tile('New messages') === '40' && await tile('Calls booked') === '1' && await tile('Link to booking rate') === '20.0%', 'Performance: DM setter numbers')
   await admin.goto(`${BASE}/dashboard`); await admin.settle()
   ok(await admin.locator('tr:has-text("Dina DM"):has-text("DM setter") .tag:text("Submitted")').count() === 1, 'Dashboard shows the DM setter as Submitted')
+  await admin.goto(`${BASE}/dashboard?range=today&tab=setters`); await admin.settle()
+  const dmRow = await admin.locator('table.dm-setters tbody tr:has-text("Dina DM")').textContent()
+  ok(dmRow.includes('40') && dmRow.includes('25') && dmRow.includes('20.0%'), 'Setters tab lists DM setters with their numbers')
+  await admin.goto(`${BASE}/dashboard?range=today&tab=closers`); await admin.settle()
+  ok(await admin.locator('table.call-sources tbody tr:has-text("Webinar")').count() === 1 && await admin.locator('table.call-sources tbody tr:has-text("Meta ads")').count() === 1,
+    'Closers tab breaks reported calls down by the source the closer picked')
   await admin.goto(`${BASE}/dashboard?tab=tracker`); await admin.settle()
   ok(await admin.locator('table.tracker tr:has-text("Dina DM") td.cell.yes').count() === 1 && await admin.locator('table.tracker tr:has-text("Dina DM")').textContent().then((t) => t.includes('1 of 1')),
     'EOD tracker shows who filed each day')
   await shot(admin, '41-eod-tracker')
   ok(await admin.evaluate(() => getComputedStyle(document.querySelector('.nav')).width === `${document.documentElement.clientWidth}px`), 'Navigation is a bar across the top, not a side menu')
+}
+// A call booked for a later day can get its result early: it moves to today
+{
+  const page = await login('cole@example.com')
+  const d = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10)
+  await page.goto(`${BASE}/calls?date=${d}`)
+  await page.click('.calls li:has-text("Lena Lead") a'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
+  await page.selectOption('select[name=outcome]', 'no_show')
+  await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save changes")')]); await page.settle()
+  ok(!page.url().includes(d) && (await page.locator('body').textContent()).includes('moved to today'), 'A result on a call booked for a later day is accepted and moves the call to today')
+  ok(await page.locator('.calls li:has-text("Lena Lead")').count() >= 1 && await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 0, 'The early call shows on today\'s list with its result')
+  await page.goto(`${BASE}/calls?date=${d}`)
+  ok(await page.locator('.calls li:has-text("Lena Lead")').count() === 0, 'The later day no longer lists that call')
 }
 // Reset password works and forces a new choice; the old one stops working
 {

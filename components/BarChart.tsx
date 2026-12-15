@@ -19,7 +19,7 @@ export default function BarChart({
   const slot = plotW / Math.max(points.length, 1)
   const barW = Math.max(2, Math.min(28, slot - 2))
   const y = (v: number) => top + plotH - (v / max) * plotH
-  const every = Math.ceil(points.length / 5)
+  const every = points.length <= 8 ? 1 : Math.ceil(points.length / 5)
   const ticks = max === 1 ? [0, 1] : [0, max / 2, max]
   return (
     <figure className="chart card">

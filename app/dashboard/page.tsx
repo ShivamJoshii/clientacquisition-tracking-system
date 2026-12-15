@@ -193,8 +193,11 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   }
 
   if (tab === 'setters') {
-    const { data, error } = await supabase.rpc('dash_setters', args)
-    loadError = error?.message
+    const [{ data, error }, { data: dm, error: dmError }] = await Promise.all([
+      supabase.rpc('dash_setters', args),
+      supabase.rpc('dash_dm_setters', args),
+    ])
+    loadError = error?.message ?? dmError?.message
     body = (
       <>
         <div className="scroll">
@@ -248,9 +251,64 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             </tbody>
           </table>
         </div>
+        <h2>DM setters</h2>
+        {(dm ?? []).length === 0 ? (
+          <p className="muted">Nobody has the DM setter role yet. Tick it for a person on Admin.</p>
+        ) : (
+          <div className="scroll">
+            <table className="dm-setters">
+              <thead>
+                <tr>
+                  <th>DM setter</th>
+                  <th>New messages</th>
+                  <th>Follow ups</th>
+                  <th>Quality convos</th>
+                  <th>Links sent</th>
+                  <th>Calls booked</th>
+                  <th>Link to booking</th>
+                  <th>Calls</th>
+                  <th>Pending</th>
+                  <th>No-shows</th>
+                  <th>No-show rate</th>
+                  <th>DQs</th>
+                  <th>DQ rate</th>
+                  <th>Closes</th>
+                  <th>Cash</th>
+                  <th>Avg quality</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(dm ?? []).map((r: Row) => (
+                  <tr key={r.setter_id}>
+                    <td>
+                      <Link href={`/performance?rep=${r.setter_id}`}>{r.setter_name}</Link>
+                      {!r.active && <span className="small muted"> (inactive)</span>}
+                    </td>
+                    <td>{num(r.new_messages)}</td>
+                    <td>{num(r.follow_ups)}</td>
+                    <td>{num(r.quality_convos)}</td>
+                    <td>{num(r.links_sent)}</td>
+                    <td>{num(r.calls_booked)}</td>
+                    <td>{Number(r.links_sent) > 0 ? pct(Number(r.calls_booked) / Number(r.links_sent)) : '–'}</td>
+                    <td>{num(r.calls_attributed)}</td>
+                    <td>{num(r.calls_pending)}</td>
+                    <td>{num(r.no_shows)}</td>
+                    <td>{pct(r.no_show_rate)}</td>
+                    <td>{num(r.dqs)}</td>
+                    <td>{pct(r.dq_rate)}</td>
+                    <td>{num(r.closes)}</td>
+                    <td>{money(r.cash)}</td>
+                    <td>{r.avg_quality ?? '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         <p className="muted small">
           Quality is the closer's 1–5 rating of each prospect who showed up; low quality = rated 1 or 2.
-          Dials and sets come from setter EODs. Call outcomes come from what closers report, attributed to the setter
+          Dials and sets come from setter EODs, and DM numbers from DM setter EODs; calls booked counts the people
+          they added. Call outcomes come from what closers report, attributed to the setter
           they picked. Sets booked in this range are not the denominator for these outcomes. No-show and cancellation
           rates use reported eligible appointments (any outcome except Rescheduled); DQ rate uses all calls with a
           reported outcome. Pending calls are excluded from rates.
@@ -260,7 +318,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   }
 
   if (tab === 'closers') {
-    const { data, error } = await supabase.rpc('dash_closers', args)
+    const [{ data, error }, { data: bySource }] = await Promise.all([
+      supabase.rpc('dash_closers', args),
+      supabase.rpc('dash_call_sources', args),
+    ])
     loadError = error?.message
     body = (
       <>
@@ -305,6 +366,30 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           Completed = the call happened (Closed Won, Pitched – Not Closed, Follow-Up Scheduled, Disqualified, Completed
           – Not Pitched). Pitches = Closed Won, Pitched – Not Closed and Follow-Up Scheduled.
         </p>
+        <h2>Calls by source</h2>
+        {(bySource ?? []).length === 0 ? (
+          <p className="muted">No reported calls in this period.</p>
+        ) : (
+          <div className="scroll">
+            <table className="call-sources">
+              <thead>
+                <tr><th>Source</th><th>Calls reported</th><th>Showed</th><th>Closes</th><th>Cash</th></tr>
+              </thead>
+              <tbody>
+                {(bySource ?? []).map((r: Row) => (
+                  <tr key={r.source_name}>
+                    <td>{r.source_name}</td>
+                    <td>{num(r.calls)}</td>
+                    <td>{num(r.showed)}</td>
+                    <td>{num(r.closes)}</td>
+                    <td>{money(r.cash)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="muted small">Source is picked by the closer on calls they add by hand. Calls booked through a setter&apos;s lead show as No source.</p>
       </>
     )
   }

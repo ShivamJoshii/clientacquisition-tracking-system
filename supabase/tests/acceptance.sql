@@ -295,8 +295,10 @@ select expect_error('A rep cannot change the Discord webhook', $$select set_disc
 select expect_error('A rep cannot send a test alert', $$select send_discord_test()$$);
 select expect_error('A rep cannot read the webhook', $$select * from private.alert_settings$$);
 reset role;
-update settings set cutoff_time = '23:59:59.999';
+-- No reminder window here, so this holds at any hour of the day.
+update settings set cutoff_time = '23:59:59.999', reminder_minutes = 0;
 select assert_eq('No alert before the cut-off', private.send_missed_report_alert(), 'before cut-off');
+update settings set reminder_minutes = 30;
 update settings set cutoff_time = '00:00';
 select assert_eq('Alert counts setters and triagers who missed (closers are not included)',
   (select count(*) from private.missed_reports(team_today()) where role = 'closer'), 0::bigint);
@@ -388,8 +390,11 @@ select assert_eq('The pending call carries the setter',
   (select r.name from closer_calls c join reps r on r.id = c.setter_id where c.prospect_name = 'Lena Lead'), 'Sam Setter');
 select assert_eq('A call booked for later sits on its date',
   (select report_date from closer_calls where prospect_name = 'Leo Later'), team_today() + 3);
-select expect_error('A future call cannot get an outcome yet',
-  $$update closer_calls set outcome = 'no_show' where prospect_name = 'Leo Later'$$);
+begin;
+update closer_calls set outcome = 'no_show' where prospect_name = 'Leo Later';
+select assert_eq('A result recorded early on a future call moves the call to today',
+  (select report_date || '/' || outcome from closer_calls where prospect_name = 'Leo Later'), team_today() || '/no_show');
+rollback;
 select expect_error('A DQ needs a reason',
   $$update closer_calls set outcome = 'disqualified', quality = 1 where prospect_name = 'Lena Lead'$$);
 select expect_error('A follow-up needs a date',
@@ -458,6 +463,23 @@ select assert_eq('Setter funnel: talk time, conversations, qualified, disqualifi
   '90/12/8/3/20/2');
 select expect_error('A setter cannot see another person''s funnel',
   $$select * from perf_setter_funnel((select id from reps where email = 'tia@example.com'), team_today(), team_today())$$);
+-- Source on calls a closer adds by hand
+reset role;
+select login('cara@example.com');
+set role authenticated;
+insert into closer_calls (closer_id, report_date, prospect_name, outcome, quality, next_call_date, source_id)
+values (current_rep_id(), team_today(), 'Sora Sourced', 'follow_up_scheduled', 4, team_today() + 2, (select id from lead_sources where name = 'Referral'));
+reset role;
+select assert_eq('A follow-up call keeps the source of the call it follows',
+  (select s.name from closer_calls c join lead_sources s on s.id = c.source_id where c.prospect_name = 'Sora Sourced' and c.follow_up_of is not null), 'Referral');
+select login('maya@example.com');
+set role authenticated;
+select assert_eq('Calls by source counts the reported call under its source',
+  (select calls || '/' || showed from dash_call_sources(team_today(), team_today()) where source_name = 'Referral'), '1/1');
+reset role;
+delete from closer_calls where prospect_name = 'Sora Sourced' and follow_up_of is not null;
+delete from closer_calls where prospect_name = 'Sora Sourced';
+
 -- DM setters
 reset role;
 insert into reps (name, email, roles) values ('Dana DM', 'dana@example.com', '{dm_setter}');
@@ -481,6 +503,9 @@ select assert_eq('A DM setter''s lead puts them on the call as the setter',
   (select r.name from closer_calls c join reps r on r.id = c.setter_id where c.prospect_name = 'Dee Em'), 'Dana DM');
 select login('maya@example.com');
 set role authenticated;
+select assert_eq('Setters tab function lists the DM setter with their numbers and booked calls',
+  (select new_messages || '/' || follow_ups || '/' || links_sent || '/' || calls_booked || '/' || calls_attributed from dash_dm_setters(team_today(), team_today()) where setter_name = 'Dana DM'),
+  '40/25/5/1/1');
 select assert_eq('Tracker lists every person and role for each day in the range',
   (select count(*) from submission_tracker(team_today(), team_today())), (select count(*) from submission_status(team_today())));
 select assert_eq('Tracker shows the DM setter as Submitted today',
