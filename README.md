@@ -103,7 +103,7 @@ Add a manager locally with psql (`postgresql://postgres:postgres@127.0.0.1:54322
 
 `npm run test:db` runs the plan's acceptance tests, plus the access and edit rules, against a throwaway local Postgres (165 checks). It needs the PostgreSQL 16 server binaries (`PGBIN` points at them).
 
-`tests/e2e.mjs` clicks through the real app in Chrome against a local Supabase (93 checks, including sign-in, forced password change and password reset). See the top of the file for how to run it.
+`tests/e2e.mjs` clicks through the real app in Chrome against a local Supabase (96 checks, including sign-in, forced password change and password reset). See the top of the file for how to run it.
 
 ## Not in this version (on purpose)
 
