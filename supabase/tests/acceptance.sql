@@ -626,6 +626,10 @@ reset role;
 select login('sam@example.com');
 set role authenticated;
 select assert_eq('The setter sees it on their list', (select count(*) from pipeline where name = 'Nora Noshow'), 1::bigint);
+select pipeline_attempted((select id from pipeline where name = 'Nora Noshow'));
+select pipeline_attempted((select id from pipeline where name = 'Nora Noshow'));
+select assert_eq('Contacted with no response logs attempts but keeps the 72-hour clock running',
+  (select attempts = 2 and last_attempt_at is not null and due_at is not null and last_contact_at is null from pipeline where name = 'Nora Noshow'), true);
 select pipeline_contacted((select id from pipeline where name = 'Nora Noshow'));
 select assert_eq('Getting a response stops the 72-hour clock',
   (select due_at is null and last_contact_at is not null from pipeline where name = 'Nora Noshow'), true);
@@ -694,9 +698,9 @@ select private.pipeline_tick();
 select assert_eq('Not closed in 30 days: back to the phone setter who rebooked it', stage_of('Dora Dialer'), 'dialer/Sid Setter');
 
 -- 30 days with no contact: out of the pipeline.
-update pipeline set stage_at = now() - interval '31 days', last_contact_at = now() - interval '31 days' where name = 'Dora Dialer';
+update pipeline set stage_at = now() - interval '31 days', last_contact_at = now() - interval '31 days', last_attempt_at = now() where name = 'Dora Dialer';
 select private.pipeline_tick();
-select assert_eq('No contact in 30 days: dropped', stage_of('Dora Dialer'), 'dropped/Sid Setter');
+select assert_eq('Calling with no answer does not keep a lead alive past 30 days', stage_of('Dora Dialer'), 'dropped/Sid Setter');
 
 -- Lost and DQ
 select login('sam@example.com');
@@ -711,8 +715,14 @@ select expect_error('Only managers move leads between people',
 reset role;
 
 -- Weekly cleanup counts leads with no contact in 7 days.
-update pipeline set stage = 'dialer', stage_at = now() - interval '8 days', last_contact_at = null where name = 'Nora Noshow';
+update pipeline set stage = 'dialer', stage_at = now() - interval '8 days', last_contact_at = null, last_attempt_at = null where name = 'Nora Noshow';
 select assert_eq('A lead with no contact in 7 days is stale', pipeline_stale((select id from reps where email = 'sam@example.com')) >= 1, true);
+select login('sam@example.com');
+select pipeline_attempted((select id from pipeline where name = 'Nora Noshow'));
+reset role;
+select assert_eq('A no-response attempt counts as touching it for the weekly cleanup',
+  (select count(*) from pipeline where name = 'Nora Noshow' and greatest(stage_at, coalesce(last_attempt_at, stage_at)) < now() - interval '7 days'), 0::bigint);
+update pipeline set last_attempt_at = null where name = 'Nora Noshow';
 
 -- Managers
 select login('maya@example.com');

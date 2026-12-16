@@ -18,7 +18,13 @@ const name = (formData: FormData) => String(formData.get('name') ?? 'Lead')
 export async function markContacted(formData: FormData) {
   const { supabase } = await requireRep()
   const { error } = await supabase.rpc('pipeline_contacted', { p_id: id(formData) })
-  go(back(formData), error ? 'error' : 'ok', error ? error.message : `${name(formData)}: marked contacted.`)
+  go(back(formData), error ? 'error' : 'ok', error ? error.message : `${name(formData)}: marked as communicating.`)
+}
+
+export async function markAttempted(formData: FormData) {
+  const { supabase } = await requireRep()
+  const { error } = await supabase.rpc('pipeline_attempted', { p_id: id(formData) })
+  go(back(formData), error ? 'error' : 'ok', error ? error.message : `${name(formData)}: try logged, no response yet.`)
 }
 
 export async function closeLead(formData: FormData) {

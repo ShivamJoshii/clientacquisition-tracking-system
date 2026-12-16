@@ -1,19 +1,20 @@
 import Link from 'next/link'
 import { getSettings, getToday, requireRep, roleLabel, type Rep } from '@/lib/auth'
 import { addDays } from '@/lib/dates'
-import { assignLead, closeLead, markContacted, rebookLead } from '@/lib/pipeline'
+import { assignLead, closeLead, markAttempted, markContacted, rebookLead } from '@/lib/pipeline'
 import { STAGE_LABEL, OPEN_STAGES, targetFor, timeLeft, daysSince } from '@/lib/pipeline-rules'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 
 type Row = {
   id: string; name: string; stage: string; due_at: string | null; stage_at: string; last_contact_at: string | null
+  last_attempt_at: string | null; attempts: number
   owner_role: string | null; booked_role: string | null; booker: { name: string } | null
 }
 type Person = { id: string; name: string; roles: string[] }
 type Settings = { stale_days: number; rebook_hours: number; closer_days: number; no_contact_days: number; pipeline_targets: Record<string, [number, number]> }
 
-const COLS = 'id, name, stage, due_at, stage_at, last_contact_at, owner_role, booked_role, booker:reps!pipeline_booked_by_fkey(name)'
+const COLS = 'id, name, stage, due_at, stage_at, last_contact_at, last_attempt_at, attempts, owner_role, booked_role, booker:reps!pipeline_booked_by_fkey(name)'
 
 // Who owns which lead right now, and until when. Reps work their own list; managers see the team.
 export default async function Pipeline({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -76,14 +77,14 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
   for (const m of moves ?? []) if (!lastMove.has(m.pipeline_id)) lastMove.set(m.pipeline_id, m.reason)
 
   const now = Date.now()
-  const stale = (r: Row) => r.stage !== 'booked' && daysSince(r.last_contact_at ?? r.stage_at, now) >= settings.stale_days
-    && daysSince(r.stage_at, now) >= settings.stale_days
+  const touched = (r: Row) => [r.stage_at, r.last_contact_at, r.last_attempt_at].filter(Boolean).sort().pop() as string
+  const stale = (r: Row) => r.stage !== 'booked' && daysSince(touched(r), now) >= settings.stale_days
   const staleCount = rows.filter(stale).length
   const target = targetFor(who.roles, settings.pipeline_targets)
   const open = rows.length
   const isMonday = new Date(`${today}T12:00:00Z`).getUTCDay() === 1
   const groups = [
-    { stage: 'rebook', title: 'Needs a response', hint: `These came back after a no-show or cancel. Get a response within ${settings.rebook_hours} hours or they move to the dialer list. Tap Contacted when they answer.` },
+    { stage: 'rebook', title: 'Needs a response', hint: `These came back after a no-show or cancel. Get a response within ${settings.rebook_hours} hours or they move to the dialer list. Tap Communicating once they reply; that stops the clock. Contacted, no response logs a try without stopping it.` },
     { stage: 'dialer', title: 'Dialer list', hint: `Keep calling until they rebook. A lead with no contact for ${settings.no_contact_days} days drops out of the pipeline.` },
     { stage: 'closer', title: 'Qualified: yours to close', hint: `You own a qualified lead for ${settings.closer_days} days, then it goes to the dialers. Mark it Lost or DQ if it is not going anywhere.` },
     { stage: 'booked', title: 'Booked calls', hint: 'Calls on a closer’s calendar. The outcome is recorded on My calls.' },
@@ -136,14 +137,19 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
                       {lastMove.get(r.id) ?? STAGE_LABEL[r.stage]}
                       {r.booker && r.stage !== 'booked' && ` · Booked by ${r.booker.name}`}
                       {' · '}
-                      {r.last_contact_at ? `Last contact ${ago(r.last_contact_at, now)}` : `On this list ${ago(r.stage_at, now)}`}
-                      {stale(r) && <> · <span className="tag pending">No contact in {daysSince(r.last_contact_at ?? r.stage_at, now)} days</span></>}
+                      {onList(r.stage_at, now)}
                     </span>
+                    {r.stage !== 'booked' && <Status row={r} now={now} />}
+                    {stale(r) && <span className="small"><span className="tag pending">Not touched in {daysSince(touched(r), now)} days</span></span>}
                     {r.stage !== 'booked' && (
                       <div className="pipe-actions">
+                        <form action={markAttempted}>
+                          <Hidden r={r} back={backTo} />
+                          <button className="flag" data-act="attempted">Contacted, no response</button>
+                        </form>
                         <form action={markContacted}>
                           <Hidden r={r} back={backTo} />
-                          <button className="flag" data-act="contacted">Contacted</button>
+                          <button className="flag" data-act="communicating">Communicating</button>
                         </form>
                         <details>
                           <summary className="flag">Rebook</summary>
@@ -228,11 +234,25 @@ function Hidden({ r, back }: { r: Row; back: string }) {
 
 function Clock({ row, now }: { row: Row; now: number }) {
   if (row.stage === 'rebook') {
-    if (!row.due_at) return <span className="tag submitted">Responded</span>
+    if (!row.due_at) return <span className="tag submitted">Clock stopped</span>
     return <span className="tag pending" data-due>{timeLeft(row.due_at, now)}</span>
   }
   if (row.stage === 'closer' && row.due_at) return <span className="tag follow_up_scheduled">{timeLeft(row.due_at, now)}</span>
   return <span className="tag">{STAGE_LABEL[row.stage]}</span>
+}
+
+// Where the conversation stands: replying, or tried with no answer yet.
+function Status({ row, now }: { row: Row; now: number }) {
+  const replied = row.last_contact_at && (!row.last_attempt_at || row.last_contact_at >= row.last_attempt_at)
+  if (replied) return <span className="small status-line" data-status="communicating"><span className="tag submitted">Communicating</span> last reply {ago(row.last_contact_at!, now)}</span>
+  if (row.attempts > 0 && row.last_attempt_at)
+    return <span className="small status-line" data-status="no-response"><span className="tag pending">No response</span> {row.attempts} {row.attempts === 1 ? 'try' : 'tries'}, last {ago(row.last_attempt_at, now)}</span>
+  return <span className="small muted status-line" data-status="none">Not contacted yet</span>
+}
+
+const onList = (iso: string, now: number) => {
+  const d = daysSince(iso, now)
+  return d === 0 ? 'On this list since today' : d === 1 ? 'On this list since yesterday' : `On this list for ${d} days`
 }
 
 const ago = (iso: string, now: number) => {
