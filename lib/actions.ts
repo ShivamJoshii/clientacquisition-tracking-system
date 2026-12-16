@@ -75,16 +75,3 @@ export async function deleteLead(formData: FormData) {
   const { error } = await supabase.from('leads').delete().eq('id', String(formData.get('lead_id')))
   redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : 'Lead removed.'))
 }
-
-// "This GHL booking is mine": turns a booking nobody claimed yet into the setter's lead.
-export async function claimGhlBooking(formData: FormData) {
-  const role = leadRole(formData)
-  const { supabase } = await requireRep(role)
-  const today = await getToday()
-  const date = dateField(formData, 'date', today) ?? today
-  const back = `${LEAD_HOME[role]}?date=${date}`
-  const { error } = await supabase.rpc('ghl_claim', {
-    p_appt: String(formData.get('appointment_id') ?? ''), p_role: role, p_day: date,
-  })
-  redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : `Lead added: ${String(formData.get('name') ?? '')}.`))
-}

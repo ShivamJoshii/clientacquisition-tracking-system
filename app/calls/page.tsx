@@ -14,6 +14,7 @@ import DatePicker from '@/components/DatePicker'
 import CallForm from '@/components/CallForm'
 import CallSearch from '@/components/CallSearch'
 import { eocBody, notifyEoc } from '@/lib/notify'
+import { syncGhl } from '@/lib/ghl'
 
 async function addCall(formData: FormData) {
   'use server'
@@ -41,6 +42,7 @@ async function addCall(formData: FormData) {
     const { data: after } = await supabase.from('closer_calls').select('report_date').eq('id', match.id).maybeSingle()
     const landed = after?.report_date ?? match.report_date
     await notifyEoc(await eocBody(supabase, { ...result, prospect_name: match.prospect_name }, rep.name, landed, match.id))
+    await syncGhl()
     redirect(`/calls?${q({ date: landed, ok: `${match.prospect_name} was already booked for you, so the result went on that booking.` })}`)
   }
   const { error } = await supabase.from('closer_calls').insert({
@@ -52,6 +54,7 @@ async function addCall(formData: FormData) {
     ...parsed.values,
   })
   if (!error && parsed.values!.outcome) await notifyEoc(await eocBody(supabase, parsed.values!, rep.name, date > today ? today : date))
+  if (!error && parsed.values!.outcome) await syncGhl()
   // A result recorded on a later day's call lands on today, the day it happened.
   const landed = !error && parsed.values!.outcome && date > today ? today : date
   redirect(`/calls?${q(error ? { date, error: error.message } : { date: landed, ok: landed === date ? 'Call saved.' : 'Call saved on today, since it already has a result.' })}`)
@@ -94,13 +97,6 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
     supabase.from('closer_calls').select('id, prospect_name, report_date, outcome').eq('closer_id', rep.id)
       .order('report_date', { ascending: false }).order('submitted_at').limit(1000),
   ])
-  // What GoHighLevel last said about each lead's appointment, shown on calls still waiting for an outcome.
-  const leadIds = [...new Set((calls ?? []).filter((c) => !c.outcome && c.lead_id).map((c) => c.lead_id as string))]
-  const { data: ghl } = leadIds.length
-    ? await supabase.from('ghl_bookings').select('lead_id, status, updated_at').in('lead_id', leadIds).order('updated_at')
-    : { data: [] }
-  const ghlStatus = new Map((ghl ?? []).map((g) => [g.lead_id as string, g.status as string]))
-  const GHL_HINT: Record<string, string> = { no_show: 'GHL: no-show', cancelled: 'GHL: cancelled', showed: 'GHL: showed' }
   const mine = [...(booked ?? [])].sort((a, b) => a.report_date.localeCompare(b.report_date))
   const pendingToday = (calls ?? []).filter((c) => !c.outcome).length
   const setterName = (id: string | null) => setters?.find((s) => s.id === id)?.name ?? 'Unassigned'
@@ -142,9 +138,6 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
                   <Link href={`/calls/${c.id}`}>
                     <strong>{c.prospect_name}</strong>
                     <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
-                    {!c.outcome && c.lead_id && GHL_HINT[ghlStatus.get(c.lead_id) ?? ''] && (
-                      <span className="tag not_yet" data-ghl={ghlStatus.get(c.lead_id)}>{GHL_HINT[ghlStatus.get(c.lead_id)!]}</span>
-                    )}
                     <span className="small muted">
                       Setter: {setterName(c.setter_id)}
                       {c.triager_id && ` · Triager: ${triagerName(c.triager_id)}`}

@@ -802,107 +802,85 @@ select assert_eq('A pitched call can be booked again and stays the closer''s', s
 select assert_eq('with its next call on the list',
   (select count(*) from closer_calls where prospect_name = 'Rita Rebooked' and outcome is null and report_date = team_today() + 5), 1::bigint);
 
--- GoHighLevel webhook
+-- GoHighLevel: bookings link quietly, outcomes go out
 create function public.ghl(p_body jsonb) returns jsonb language sql security definer set search_path = public as $$
   select ghl_ingest((select secret from private.ghl_settings), p_body) $$;
+create function public.appt(p_id text, p_contact text, p_name text, p_closer text, p_status text default 'confirmed')
+returns jsonb language sql security definer set search_path = public as $$
+  select ghl(jsonb_build_object('contact_id', p_contact, 'full_name', p_name, 'user', jsonb_build_object('email', p_closer),
+    'calendar', jsonb_build_object('appointmentId', p_id, 'appoinmentStatus', p_status,
+      'startTime', to_char(team_today(), 'YYYY-MM-DD') || 'T14:30:00', 'selectedTimezone', 'America/New_York'))) $$;
 select assert_eq('A wrong key is refused', (ghl_ingest('nope', '{}'::jsonb) ->> 'ok'), 'false');
-select assert_eq('A wrong key is not logged', (select count(*) from ghl_events), 0::bigint);
-select expect_error('Signed-in users cannot call the webhook function', $$set role authenticated; select ghl_ingest('x', '{}'::jsonb)$$);
+select expect_error('Signed-in users cannot call the webhook', $$set role authenticated; select ghl_ingest('x', '{}'::jsonb)$$);
 reset role;
--- Booked in GHL by Sam (setter) with Cara: the lead is created straight away.
-select assert_eq('Booking with a known booker makes a lead', ghl(jsonb_build_object(
-  'contact_id', 'c1', 'full_name', 'Gina Ghl', 'email', 'gina@x.com', 'contact_source', 'referral',
-  'user', jsonb_build_object('email', 'CARA@example.com'),
-  'calendar', jsonb_build_object('appointmentId', 'a1', 'appoinmentStatus', 'confirmed',
-     'startTime', to_char(team_today() + 2, 'YYYY-MM-DD') || 'T14:30:00', 'selectedTimezone', 'America/New_York'),
-  'customData', jsonb_build_object('booked_by_email', 'sam@example.com'))) ->> 'result', 'Lead created for Sam Setter.');
-select assert_eq('The lead has the closer, date, time and source',
-  (select r.name || '/' || (l.call_date - team_today()) || '/' || l.call_time || '/' || s.name
-   from leads l join reps r on r.id = l.closer_id join lead_sources s on s.id = l.source_id where l.name = 'Gina Ghl'),
-  'Cara Closer/2/14:30:00/Referral');
-select assert_eq('and a pending call on the closer''s list',
-  (select count(*) from closer_calls where prospect_name = 'Gina Ghl' and outcome is null and report_date = team_today() + 2), 1::bigint);
-select assert_eq('The same webhook twice does not duplicate',
-  (ghl(jsonb_build_object('contact_id', 'c1', 'full_name', 'Gina Ghl', 'user', jsonb_build_object('email', 'cara@example.com'),
-    'calendar', jsonb_build_object('appointmentId', 'a1', 'appoinmentStatus', 'confirmed',
-      'startTime', to_char(team_today() + 2, 'YYYY-MM-DD') || 'T14:30:00-05:00')))) ->> 'ok', 'true');
-select assert_eq('still one lead', (select count(*) from leads where name = 'Gina Ghl'), 1::bigint);
--- Rescheduled in GHL: the waiting call moves.
-select ghl(jsonb_build_object('contact_id', 'c1', 'full_name', 'Gina Ghl', 'user', jsonb_build_object('email', 'cara@example.com'),
-  'calendar', jsonb_build_object('appointmentId', 'a1', 'appoinmentStatus', 'confirmed',
-    'startTime', to_char(team_today() + 4, 'YYYY-MM-DD') || 'T09:00:00', 'selectedTimezone', 'America/New_York')));
-select assert_eq('A reschedule moves the waiting call',
-  (select report_date - team_today() from closer_calls where prospect_name = 'Gina Ghl' and outcome is null), 4);
--- No-show in GHL is a hint, the closer still picks the outcome.
-select ghl(jsonb_build_object('contact_id', 'c1', 'full_name', 'Gina Ghl',
-  'calendar', jsonb_build_object('appointmentId', 'a1', 'appoinmentStatus', 'noshow')));
-select assert_eq('GHL no-show is recorded on the booking', (select status from ghl_bookings where appointment_id = 'a1'), 'no_show');
-select assert_eq('but the call outcome is left to the closer',
-  (select count(*) from closer_calls where prospect_name = 'Gina Ghl' and outcome is null), 1::bigint);
--- The closer marks the no-show, then the person books again in GHL (new appointment, same contact).
-update closer_calls set outcome = 'no_show', report_date = team_today() where prospect_name = 'Gina Ghl';
-select assert_eq('A new GHL booking for the same person is "booked again"', ghl(jsonb_build_object(
-  'contact_id', 'c1', 'full_name', 'Gina Ghl', 'user', jsonb_build_object('email', 'cara@example.com'),
-  'calendar', jsonb_build_object('appointmentId', 'a2', 'appoinmentStatus', 'booked',
-    'startTime', to_char(team_today() + 6, 'YYYY-MM-DD') || 'T11:00:00-05:00'))) ->> 'result',
-  'Booked again: booked again for ' || (team_today() + 6));
-select assert_eq('no second lead', (select count(*) from leads where name = 'Gina Ghl'), 1::bigint);
-select assert_eq('the next call is on the closer''s list',
-  (select count(*) from closer_calls where prospect_name = 'Gina Ghl' and outcome is null and report_date = team_today() + 6), 1::bigint);
-select assert_eq('and the lead stays with the closer', stage_of('Gina Ghl'), 'booked/Cara Closer');
--- Booked through the calendar link: nobody known, so it waits for a setter to claim it.
-select assert_eq('A booking with no known booker waits', ghl(jsonb_build_object(
-  'contact_id', 'c2', 'first_name', 'Una', 'last_name', 'Unclaimed', 'user', jsonb_build_object('email', 'cole@example.com'),
-  'calendar', jsonb_build_object('appointmentId', 'a3', 'appoinmentStatus', 'confirmed',
-    'startTime', to_char(team_today() + 1, 'YYYY-MM-DD') || 'T10:00:00-05:00'))) ->> 'result',
-  'Unclaimed: the setter claims it in step 2.');
-select assert_eq('no lead yet', (select count(*) from leads where name = 'Una Unclaimed'), 0::bigint);
-select login('sid@example.com');
-set role authenticated;
-select assert_eq('A setter can see unclaimed bookings', (select count(*) from ghl_bookings where lead_id is null and name = 'Una Unclaimed'), 1::bigint);
-select expect_error('A setter cannot edit bookings directly', $$update ghl_bookings set name = 'x' where appointment_id = 'a3'$$);
-select expect_error('A setter cannot see the webhook log', $$select ghl_secret()$$);
-select expect_error('A setter cannot claim as a triager', $$select ghl_claim('a3', 'triager', team_today())$$);
-select ghl_claim('a3', 'setter', team_today());
-select assert_eq('Claiming makes the lead booked by the setter',
-  (select b.name || '/' || c.name from leads l join reps b on b.id = l.booked_by join reps c on c.id = l.closer_id where l.name = 'Una Unclaimed'),
-  'Sid Setter/Cole Closer');
-select expect_error('A booking can only be claimed once', $$select ghl_claim('a3', 'setter', team_today())$$);
-reset role;
--- A setter who typed the lead in by hand first: the GHL booking links to it.
+select assert_eq('A GHL booking does not create a lead by itself',
+  appt('a1', 'c1', 'Gina Ghl', 'CARA@example.com') ->> 'result', 'Saved. It links when a setter adds this lead with the same name.');
+select assert_eq('no lead, no call', (select count(*) from closer_calls where prospect_name = 'Gina Ghl'), 0::bigint);
 select login('sam@example.com');
 set role authenticated;
 insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
-select 'Hal Hand', '10:00', current_rep_id(), 'setter', id, team_today(), team_today() + 1 from reps where email = 'cole@example.com';
+select 'gina ghl', '10:00', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com';
 reset role;
-select assert_eq('A booking for a lead typed in by hand links to it', ghl(jsonb_build_object(
-  'contact_id', 'c3', 'full_name', 'hal hand ', 'user', jsonb_build_object('email', 'cole@example.com'),
-  'calendar', jsonb_build_object('appointmentId', 'a4', 'appoinmentStatus', 'confirmed'))) ->> 'result',
-  'Matched to the lead already added by hand.');
-select assert_eq('no duplicate lead', (select count(*) from leads where lower(name) = 'hal hand'), 1::bigint);
--- And the other way round: booking first, then the setter types the same name.
-select ghl(jsonb_build_object('contact_id', 'c4', 'full_name', 'Ivy Inbox', 'user', jsonb_build_object('email', 'cara@example.com'),
-  'calendar', jsonb_build_object('appointmentId', 'a5', 'appoinmentStatus', 'confirmed')));
+select assert_eq('The setter''s lead links to the waiting booking', (select l.name from ghl_bookings g join leads l on l.id = g.lead_id where g.appointment_id = 'a1'), 'gina ghl');
 select login('sam@example.com');
 set role authenticated;
 insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
-select 'Ivy Inbox', '10:00', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com';
+select 'Hal Hand', '10:00', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cole@example.com';
+select assert_eq('Reps cannot read GHL bookings', (select count(*) from ghl_bookings), 0::bigint);
 reset role;
-select assert_eq('A lead typed by hand takes the waiting booking off the unclaimed list',
-  (select lead_id is not null from ghl_bookings where appointment_id = 'a5'), true);
--- Problems are logged, not lost.
-select assert_eq('An unknown closer email is logged as a problem', (ghl(jsonb_build_object(
-  'full_name', 'Zed Nowhere', 'user', jsonb_build_object('email', 'ghost@example.com'),
-  'calendar', jsonb_build_object('appointmentId', 'a6'))) ->> 'ok'), 'true');
-select assert_eq('with the reason', (select result from ghl_events where appointment_id = 'a6'),
-  'Waiting: no closer in the app has the GHL email ghost@example.com.');
-select assert_eq('A webhook with no appointment id is skipped', ghl('{"full_name": "No Id"}'::jsonb) ->> 'error',
-  'Skipped: no appointment id in the webhook.');
+select assert_eq('A booking arriving after the lead links to it', appt('a2', 'c2', 'Hal Hand', 'cole@example.com') ->> 'result', 'Linked to Hal Hand.');
+select assert_eq('A booking for another closer does not link', appt('a3', 'c3', 'Hal Hand', 'cara@example.com') ->> 'result',
+  'Saved. It links when a setter adds this lead with the same name.');
+-- No token yet: nothing is queued.
+select login('cara@example.com');
+set role authenticated;
+update closer_calls set outcome = 'no_show' where prospect_name = 'gina ghl';
+reset role;
+select assert_eq('Without a token nothing is queued for GHL', (select count(*) from ghl_outbox), 0::bigint);
 select login('maya@example.com');
 set role authenticated;
-select assert_eq('A manager sees the webhook log', (select count(*) > 0 from ghl_events), true);
-select assert_eq('and the key', length(ghl_secret()), 64);
-select assert_eq('and can make a new one', ghl_secret(true) <> (select ghl_secret()) , false);
+select ghl_save('pit-test-token', null);
+select assert_eq('The token is never shown back', (select token_set from ghl_status()), true);
+reset role;
+select login('cara@example.com');
+set role authenticated;
+update closer_calls set outcome = 'pitched_not_closed', next_call_date = team_today() + 3, notes = 'Wants to talk to wife'
+where prospect_name = 'gina ghl' and outcome = 'no_show';
+reset role;
+select assert_eq('Saving an outcome queues the call for GHL', (select count(*) from ghl_outbox where state = 'pending'), 1::bigint);
+select assert_eq('The follow-up call it created is not queued', (select count(*) from ghl_outbox), 1::bigint);
+select assert_eq('It goes to the right contact and appointment, marked showed',
+  (select contact_id || '/' || appointment_id || '/' || appointment_status from ghl_outbox_next()), 'c1/a1/showed');
+select assert_eq('The note has the outcome, next date and notes',
+  (select note ~ 'Pitched, not closed' and note ~ 'Booked again for' and note ~ 'Wants to talk to wife' from ghl_outbox_next()), true);
+select ghl_outbox_done((select call_id from ghl_outbox_next()), true, '201');
+select assert_eq('Sent calls are not sent again', (select count(*) from ghl_outbox_next()), 0::bigint);
+select login('cara@example.com');
+set role authenticated;
+update closer_calls set notes = 'typo fix' where prospect_name = 'gina ghl' and outcome is not null;
+reset role;
+select assert_eq('Editing only the notes does not send again', (select state from ghl_outbox), 'sent');
+-- A no-show on a hand-typed call by the same closer and name finds the GHL booking too.
+select login('cole@example.com');
+set role authenticated;
+update closer_calls set outcome = 'no_show' where prospect_name = 'Hal Hand';
+insert into closer_calls (closer_id, report_date, prospect_name, outcome) values (current_rep_id(), team_today(), 'Nobody In Ghl', 'cancelled');
+reset role;
+select assert_eq('No-show goes out as noshow', (select appointment_status from ghl_outbox_next() where contact_id = 'c2'), 'noshow');
+select assert_eq('A call with nobody in GHL is skipped once',
+  (select state from ghl_outbox o join closer_calls c on c.id = o.call_id where c.prospect_name = 'Nobody In Ghl'), 'skipped');
+select ghl_outbox_done((select call_id from ghl_outbox_next() where contact_id = 'c2'), false, '401 Unauthorized');
+select assert_eq('A failed send is tried again', (select count(*) from ghl_outbox_next() where contact_id = 'c2'), 1::bigint);
+select login('maya@example.com');
+set role authenticated;
+select ghl_save(null, false);
+reset role;
+select assert_eq('With status writing off, only the note goes', (select appointment_status from ghl_outbox_next() where contact_id = 'c2'), null::text);
+select login('sid@example.com');
+set role authenticated;
+select expect_error('Only managers see GHL settings', $$select * from ghl_status()$$);
+select expect_error('Only managers set the token', $$select ghl_save('x', true)$$);
+select expect_error('Reps cannot read the outbox function', $$select * from ghl_outbox_next()$$);
 reset role;
 
 \echo 'All acceptance tests passed.'
