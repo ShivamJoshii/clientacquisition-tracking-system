@@ -20,7 +20,7 @@ export async function proxy(request: NextRequest) {
   )
   const { data } = await supabase.auth.getClaims()
   const path = request.nextUrl.pathname
-  if (!data?.claims && !path.startsWith('/login') && !path.startsWith('/auth')) {
+  if (!data?.claims && !path.startsWith('/login') && !path.startsWith('/auth') && !path.startsWith('/api/ghl')) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     url.search = ''

@@ -14,6 +14,7 @@ import DatePicker from '@/components/DatePicker'
 import CallForm from '@/components/CallForm'
 import CallSearch from '@/components/CallSearch'
 import { eocBody, notifyEoc } from '@/lib/notify'
+import { syncGhl } from '@/lib/ghl'
 
 async function addCall(formData: FormData) {
   'use server'
@@ -41,6 +42,7 @@ async function addCall(formData: FormData) {
     const { data: after } = await supabase.from('closer_calls').select('report_date').eq('id', match.id).maybeSingle()
     const landed = after?.report_date ?? match.report_date
     await notifyEoc(await eocBody(supabase, { ...result, prospect_name: match.prospect_name }, rep.name, landed, match.id))
+    await syncGhl()
     redirect(`/calls?${q({ date: landed, ok: `${match.prospect_name} was already booked for you, so the result went on that booking.` })}`)
   }
   const { error } = await supabase.from('closer_calls').insert({
@@ -52,6 +54,7 @@ async function addCall(formData: FormData) {
     ...parsed.values,
   })
   if (!error && parsed.values!.outcome) await notifyEoc(await eocBody(supabase, parsed.values!, rep.name, date > today ? today : date))
+  if (!error && parsed.values!.outcome) await syncGhl()
   // A result recorded on a later day's call lands on today, the day it happened.
   const landed = !error && parsed.values!.outcome && date > today ? today : date
   redirect(`/calls?${q(error ? { date, error: error.message } : { date: landed, ok: landed === date ? 'Call saved.' : 'Call saved on today, since it already has a result.' })}`)

@@ -802,4 +802,85 @@ select assert_eq('A pitched call can be booked again and stays the closer''s', s
 select assert_eq('with its next call on the list',
   (select count(*) from closer_calls where prospect_name = 'Rita Rebooked' and outcome is null and report_date = team_today() + 5), 1::bigint);
 
+-- GoHighLevel: bookings link quietly, outcomes go out
+create function public.ghl(p_body jsonb) returns jsonb language sql security definer set search_path = public as $$
+  select ghl_ingest((select secret from private.ghl_settings), p_body) $$;
+create function public.appt(p_id text, p_contact text, p_name text, p_closer text, p_status text default 'confirmed')
+returns jsonb language sql security definer set search_path = public as $$
+  select ghl(jsonb_build_object('contact_id', p_contact, 'full_name', p_name, 'user', jsonb_build_object('email', p_closer),
+    'calendar', jsonb_build_object('appointmentId', p_id, 'appoinmentStatus', p_status,
+      'startTime', to_char(team_today(), 'YYYY-MM-DD') || 'T14:30:00', 'selectedTimezone', 'America/New_York'))) $$;
+select assert_eq('A wrong key is refused', (ghl_ingest('nope', '{}'::jsonb) ->> 'ok'), 'false');
+select expect_error('Signed-in users cannot call the webhook', $$set role authenticated; select ghl_ingest('x', '{}'::jsonb)$$);
+reset role;
+select assert_eq('A GHL booking does not create a lead by itself',
+  appt('a1', 'c1', 'Gina Ghl', 'CARA@example.com') ->> 'result', 'Saved. It links when a setter adds this lead with the same name.');
+select assert_eq('no lead, no call', (select count(*) from closer_calls where prospect_name = 'Gina Ghl'), 0::bigint);
+select login('sam@example.com');
+set role authenticated;
+insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'gina ghl', '10:00', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cara@example.com';
+reset role;
+select assert_eq('The setter''s lead links to the waiting booking', (select l.name from ghl_bookings g join leads l on l.id = g.lead_id where g.appointment_id = 'a1'), 'gina ghl');
+select login('sam@example.com');
+set role authenticated;
+insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Hal Hand', '10:00', current_rep_id(), 'setter', id, team_today(), team_today() from reps where email = 'cole@example.com';
+select assert_eq('Reps cannot read GHL bookings', (select count(*) from ghl_bookings), 0::bigint);
+reset role;
+select assert_eq('A booking arriving after the lead links to it', appt('a2', 'c2', 'Hal Hand', 'cole@example.com') ->> 'result', 'Linked to Hal Hand.');
+select assert_eq('A booking for another closer does not link', appt('a3', 'c3', 'Hal Hand', 'cara@example.com') ->> 'result',
+  'Saved. It links when a setter adds this lead with the same name.');
+-- No token yet: nothing is queued.
+select login('cara@example.com');
+set role authenticated;
+update closer_calls set outcome = 'no_show' where prospect_name = 'gina ghl';
+reset role;
+select assert_eq('Without a token nothing is queued for GHL', (select count(*) from ghl_outbox), 0::bigint);
+select login('maya@example.com');
+set role authenticated;
+select ghl_save('pit-test-token', null);
+select assert_eq('The token is never shown back', (select token_set from ghl_status()), true);
+reset role;
+select login('cara@example.com');
+set role authenticated;
+update closer_calls set outcome = 'pitched_not_closed', next_call_date = team_today() + 3, notes = 'Wants to talk to wife'
+where prospect_name = 'gina ghl' and outcome = 'no_show';
+reset role;
+select assert_eq('Saving an outcome queues the call for GHL', (select count(*) from ghl_outbox where state = 'pending'), 1::bigint);
+select assert_eq('The follow-up call it created is not queued', (select count(*) from ghl_outbox), 1::bigint);
+select assert_eq('It goes to the right contact and appointment, marked showed',
+  (select contact_id || '/' || appointment_id || '/' || appointment_status from ghl_outbox_next()), 'c1/a1/showed');
+select assert_eq('The note has the outcome, next date and notes',
+  (select note ~ 'Pitched, not closed' and note ~ 'Booked again for' and note ~ 'Wants to talk to wife' from ghl_outbox_next()), true);
+select ghl_outbox_done((select call_id from ghl_outbox_next()), true, '201');
+select assert_eq('Sent calls are not sent again', (select count(*) from ghl_outbox_next()), 0::bigint);
+select login('cara@example.com');
+set role authenticated;
+update closer_calls set notes = 'typo fix' where prospect_name = 'gina ghl' and outcome is not null;
+reset role;
+select assert_eq('Editing only the notes does not send again', (select state from ghl_outbox), 'sent');
+-- A no-show on a hand-typed call by the same closer and name finds the GHL booking too.
+select login('cole@example.com');
+set role authenticated;
+update closer_calls set outcome = 'no_show' where prospect_name = 'Hal Hand';
+insert into closer_calls (closer_id, report_date, prospect_name, outcome) values (current_rep_id(), team_today(), 'Nobody In Ghl', 'cancelled');
+reset role;
+select assert_eq('No-show goes out as noshow', (select appointment_status from ghl_outbox_next() where contact_id = 'c2'), 'noshow');
+select assert_eq('A call with nobody in GHL is skipped once',
+  (select state from ghl_outbox o join closer_calls c on c.id = o.call_id where c.prospect_name = 'Nobody In Ghl'), 'skipped');
+select ghl_outbox_done((select call_id from ghl_outbox_next() where contact_id = 'c2'), false, '401 Unauthorized');
+select assert_eq('A failed send is tried again', (select count(*) from ghl_outbox_next() where contact_id = 'c2'), 1::bigint);
+select login('maya@example.com');
+set role authenticated;
+select ghl_save(null, false);
+reset role;
+select assert_eq('With status writing off, only the note goes', (select appointment_status from ghl_outbox_next() where contact_id = 'c2'), null::text);
+select login('sid@example.com');
+set role authenticated;
+select expect_error('Only managers see GHL settings', $$select * from ghl_status()$$);
+select expect_error('Only managers set the token', $$select ghl_save('x', true)$$);
+select expect_error('Reps cannot read the outbox function', $$select * from ghl_outbox_next()$$);
+reset role;
+
 \echo 'All acceptance tests passed.'

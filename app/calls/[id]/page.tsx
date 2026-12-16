@@ -9,6 +9,7 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import CallForm from '@/components/CallForm'
 import { eocBody, notifyEoc } from '@/lib/notify'
+import { syncGhl } from '@/lib/ghl'
 
 async function updateCall(formData: FormData) {
   'use server'
@@ -33,6 +34,8 @@ async function updateCall(formData: FormData) {
     const { data: closer } = await supabase.from('reps').select('name').eq('id', before?.closer_id ?? '').maybeSingle()
     await notifyEoc(await eocBody(supabase, parsed.values!, closer?.name ?? '', landed, id))
   }
+  // GoHighLevel gets the outcome (the database queues it only when the outcome or next date changed).
+  await syncGhl()
   redirect(`/calls?${q({ date: landed, ok: landed === date ? 'Call updated.' : 'Call updated and moved to today, the day it happened.' })}`)
 }
 

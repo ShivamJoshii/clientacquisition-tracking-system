@@ -6,6 +6,7 @@ import { outcomeLabel } from '@/lib/outcomes'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import AttributionForm from '@/components/AttributionForm'
+import GhlAdmin from '@/components/GhlAdmin'
 import { adminClient, changeLoginEmail, listLogins, MIN_PASSWORD, setLoginPassword } from '@/lib/supabase/admin'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -465,6 +466,8 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
           </label>
           <button className="small-btn">Save pipeline rules</button>
         </form>
+
+        <GhlAdmin supabase={supabase} tz={settings.time_zone} />
 
         <h2>Discord missed-report alert</h2>
         <p className="muted small">
