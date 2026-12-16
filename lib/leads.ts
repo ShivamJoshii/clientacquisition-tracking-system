@@ -26,9 +26,12 @@ export function readLead(formData: FormData, bookedOn: string) {
   if (!isDate(call_date)) return { error: 'Enter the date of the call.' }
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(call_time)) return { error: 'Enter the time of the call.' }
   if (call_date < bookedOn) return { error: 'The call date cannot be before the day it was booked.' }
+  // The source dropdown is on the form whenever Admin has at least one active source.
+  const source_id = text('source_id') || null
+  if (formData.has('source_id') && !source_id) return { error: 'Pick where this lead came from.' }
   return {
     values: {
-      name, closer_id, call_date, call_time,
+      name, closer_id, call_date, call_time, source_id,
       group_chat_done: formData.get('group_chat_done') === 'on',
       handoff_in_drive: formData.get('handoff_in_drive') === 'on',
     },

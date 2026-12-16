@@ -118,7 +118,6 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     await page.selectOption('select[name=source_id]', { label: name === 'Ned Noshow' ? 'Meta ads' : 'Webinar' })
     if (triager) await page.selectOption('select[name=triager_id]', { label: triager })
     await page.selectOption('select[name=outcome]', outcome)
-    if (quality) await page.selectOption('select[name=quality]', String(quality))
     if (outcome === 'disqualified') await page.selectOption('select[name=dq_reason_id]', { label: 'Wrong fit' })
     if (cash) await page.fill('input[name=cash_collected]', cash)
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save call")')])
@@ -128,6 +127,10 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await add('Dee Dq', 'Sid Setter', 'disqualified', null, null, 1)
   await add('Una Assigned', 'Unknown / Unassigned', 'pitched_not_closed', null, null, 3)
   ok((await page.locator('.calls li').count()) === 4, 'Closer sees 4 calls logged today')
+  ok((await page.locator('#all-calls').textContent()).includes('Every call assigned to you has a result'), 'All my calls is empty when nothing is waiting')
+  await page.fill('#all-calls input[type=search]', 'ned n')
+  ok(await page.locator('#all-calls .calls li').count() === 1 && (await page.locator('#all-calls .calls li').textContent()).includes('No-Show'), 'Searching All my calls finds a call that already has a result')
+  await page.fill('#all-calls input[type=search]', '')
   await shot(page, '02-closer-my-calls')
   // edit cash on the close
   await page.click('text=Pat Prospect'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
@@ -186,9 +189,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.goto(`${BASE}/dashboard?range=today&tab=triagers`); await shot(page, '13-dashboard-triagers')
   ok(await cell('Tia Triager', 'Held') === '14' && await cell('Tia Triager', 'Show rate') === '70.0%', 'Triagers tab: 14 held, 70% show rate')
   ok(await cell('Tia Triager', 'Calls') === '2' && await cell('Tia Triager', 'Closes') === '1', 'Triagers tab: 2 prospects sent to closers, 1 closed')
-  ok(await cell('Tia Triager', 'Avg quality') === '5.0 (1)', 'Triagers tab: average prospect quality 5.0 from 1 rating')
+  ok(await page.locator('th:has-text("quality")').count() === 0, 'Triagers tab no longer shows a quality rating')
   await page.goto(`${BASE}/dashboard?range=today&tab=setters`)
-  ok(await cell('Sid Setter', 'Avg quality') === '1.0 (1)' && await cell('Sid Setter', 'Low quality') === '100.0%', 'Setters tab: Sid quality 1.0, 100% low quality')
+  ok(await page.locator('th:has-text("Avg quality"), th:has-text("Low quality")').count() === 0, 'Setters tab no longer shows a quality rating')
   await page.goto(`${BASE}/dashboard?range=today`)
   ok(await page.locator('tr:has-text("Tia Triager")').count() === 2, 'Person with two reporting roles has a line per role on Submitted / Missing')
 
@@ -230,6 +233,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.fill('input[name=dials]', '40'); await page.fill('input[name=talk_minutes]', '75'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=conversations]', '8'); await page.fill('input[name=quality_convos]', '4'); await page.fill('input[name=disqualified]', '2'); await page.fill('input[name=sets_reported]', '2'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   const addLead = async (name, closer, chat = false) => {
     await page.fill('input[name=lead_name]', name)
+    await page.selectOption('select[name=source_id]', { label: 'Referral' })
     await page.selectOption('select[name=closer_id]', { label: closer })
     await page.fill('input[name=call_time]', '14:30')
     if (chat) await page.check('input[name=group_chat_done]')
@@ -266,20 +270,20 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 }
 {
   const page = await login('cole@example.com', true)
-  ok(await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'Closer finds the booked lead waiting as a pending call')
+  ok(await page.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'Closer finds the booked lead waiting as a pending call')
+  ok(await page.locator('#all-calls .calls li:has-text("Lena Lead")').count() === 1, 'All my calls lists the open call without searching')
   await page.click('text=Lena Lead'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
   ok((await page.locator('.lead-info').textContent()).includes('2:30 PM') && (await page.locator('.lead-info').textContent()).includes('Handoff in Drive: done'),
     'Closer sees the call time and the handoff checkboxes before the call')
   await shot(page, '31-closer-lead-call')
   await page.selectOption('select[name=outcome]', 'disqualified')
-  await page.selectOption('select[name=quality]', '2')
   ok(await page.locator('select[name=dq_reason_id]').count() === 1, 'A DQ asks for the reason')
   await page.selectOption('select[name=outcome]', 'follow_up_scheduled')
   const d = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10)
   await page.fill('input[name=next_call_date]', d)
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save changes")')])
   await page.goto(`${BASE}/calls?date=${d}`)
-  ok(await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'A follow-up puts the lead on the closer\'s list for that date')
+  ok(await page.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'A follow-up puts the lead on the closer\'s list for that date')
   await shot(page, '32-closer-follow-up')
 }
 {
@@ -343,7 +347,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   for (const [k, v] of [['new_messages', '40'], ['follow_ups', '25'], ['quality_convos', '9'], ['links_sent', '5'], ['calls_booked', '1']]) await page.fill(`input[name=${k}]`, v)
   await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   ok((await page.locator('[data-sets=missing]').textContent()).includes('the 1 person'), 'DM setter is asked for the person behind the booked call')
-  await page.fill('input[name=lead_name]', 'Dee Em'); await page.selectOption('select[name=closer_id]', { label: 'Cole Closer' }); await page.fill('input[name=call_time]', '09:15')
+  await page.fill('input[name=lead_name]', 'Dee Em'); await page.selectOption('select[name=source_id]', { label: 'Organic' }); await page.selectOption('select[name=closer_id]', { label: 'Cole Closer' }); await page.fill('input[name=call_time]', '09:15')
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Add lead")')]); await page.waitForLoadState('networkidle')
   ok(await page.locator('[data-sets=done]').count() === 1, 'DM setter is done once the booked call has a person')
   await shot(page, '40-dm-setter-eod')
@@ -373,7 +377,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.selectOption('select[name=outcome]', 'no_show')
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save changes")')]); await page.settle()
   ok(!page.url().includes(d) && (await page.locator('body').textContent()).includes('moved to today'), 'A result on a call booked for a later day is accepted and moves the call to today')
-  ok(await page.locator('.calls li:has-text("Lena Lead")').count() >= 1 && await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 0, 'The early call shows on today\'s list with its result')
+  ok(await page.locator('.calls li:has-text("Lena Lead")').count() >= 1 && await page.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 0, 'The early call shows on today\'s list with its result')
   await page.goto(`${BASE}/calls?date=${d}`)
   ok(await page.locator('.calls li:has-text("Lena Lead")').count() === 0, 'The later day no longer lists that call')
 }
@@ -412,7 +416,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await Promise.all([page.waitForNavigation(), r2.locator('button:has-text("Book the call")').click()]); await page.settle()
   ok((await page.locator('body').textContent()).includes('booked with a closer again') && await page.locator('li[data-lead="Lena Lead"]').count() === 0, 'Rebooking moves it off their list')
   const cara = await login('cara@example.com')
-  ok(await cara.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'The closer finds the rebooked call on today\'s list')
+  ok(await cara.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'The closer finds the rebooked call on today\'s list')
   await cara.goto(`${BASE}/pipeline`)
   ok(await cara.locator('[data-stage=booked] li[data-lead="Lena Lead"]').count() === 1 && (await cara.locator('.target').textContent()).includes('Aim for 10–15'), 'It is on the closer\'s pipeline as a booked call, against a 10 to 15 target')
 }

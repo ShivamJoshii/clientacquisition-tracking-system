@@ -1,6 +1,6 @@
 'use client'
 import { useState } from 'react'
-import { COMPLETED_OUTCOMES, OUTCOMES, QUALITY } from '@/lib/outcomes'
+import { OUTCOMES } from '@/lib/outcomes'
 
 type Person = { id: string; name: string }
 type Props = {
@@ -20,7 +20,6 @@ type Props = {
     triager_id: string | null
     outcome: string | null
     cash_collected: number | null
-    quality: number | null
     notes: string | null
     dq_reason_id?: string | null
     next_call_date?: string | null
@@ -107,21 +106,6 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
           ))}
         </select>
       </label>
-      {COMPLETED_OUTCOMES.includes(outcome) && (
-        <label>
-          Prospect quality
-          <select name="quality" defaultValue={call?.quality ?? ''} required>
-            <option value="" disabled>
-              How good was this prospect?
-            </option>
-            {QUALITY.map((q) => (
-              <option key={q.value} value={q.value}>
-                {q.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
       {outcome === 'disqualified' && (
         <label>
           DQ reason

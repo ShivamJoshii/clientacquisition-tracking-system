@@ -89,8 +89,13 @@ from (values
   ('Ned Noshow',   'sam@example.com', 'tia@example.com', 'no_show',    999.00, 3),  -- cash and rating ignored: no call happened
   ('Dee Dq',       'sid@example.com', null,              'disqualified', null, 1)
 ) v(p, s, t, o, c, q);
-select expect_error('A call that happened needs a quality rating',
-  $$insert into closer_calls (closer_id, report_date, prospect_name, outcome) values (current_rep_id(), team_today(), 'No Rating', 'pitched_not_closed')$$);
+do $$ begin
+  insert into closer_calls (closer_id, report_date, prospect_name, outcome) values (current_rep_id(), team_today(), 'No Rating', 'pitched_not_closed');
+  raise exception 'undo';
+exception when others then
+  if sqlerrm <> 'undo' then raise exception 'FAIL: A call that happened saves without a rating (%)', sqlerrm; end if;
+  raise notice 'PASS: A call that happened saves without a rating';
+end $$;
 select expect_error('Triager responsible must be a triager',
   $$insert into closer_calls (closer_id, report_date, prospect_name, triager_id) select current_rep_id(), team_today(), 'X', id from reps where email = 'sam@example.com'$$);
 select assert_eq('Rating is dropped on a no-show', (select quality from closer_calls where prospect_name = 'Ned Noshow'), null::smallint);
@@ -755,5 +760,18 @@ select login('maya@example.com');
 delete from closer_calls where prospect_name = 'Hank Hand';
 reset role;
 select assert_eq('Removing the call removes it from the pipeline', (select count(*) from pipeline where name = 'Hank Hand'), 0::bigint);
+
+-- Lead source travels to the closer's call
+select login('sam@example.com');
+set role authenticated;
+insert into leads (name, source_id, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Sora Source', (select id from lead_sources where name = 'Referral'), '10:00', current_rep_id(), 'setter', id, team_today(), team_today()
+from reps where email = 'cara@example.com';
+reset role;
+select assert_eq('A lead''s source is copied to the closer''s call',
+  (select s.name from closer_calls c join lead_sources s on s.id = c.source_id where c.prospect_name = 'Sora Source'), 'Referral');
+update leads set source_id = (select id from lead_sources where name = 'Organic') where name = 'Sora Source';
+select assert_eq('Changing the lead''s source changes it on the call',
+  (select s.name from closer_calls c join lead_sources s on s.id = c.source_id where c.prospect_name = 'Sora Source'), 'Organic');
 
 \echo 'All acceptance tests passed.'

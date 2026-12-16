@@ -15,5 +15,3 @@ export const time = (iso: string | null, timeZone: string) =>
     ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone })
     : ''
 
-export const quality = (avg: number | string | null | undefined, rated?: number | string | null) =>
-  avg === null || avg === undefined ? '–' : `${Number(avg).toFixed(1)}${rated ? ` (${rated})` : ''}`

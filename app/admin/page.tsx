@@ -118,7 +118,7 @@ async function savePipelineRules(formData: FormData) {
 }
 
 const FIELD: Record<string, string> = {
-  setter_id: 'Setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality',
+  setter_id: 'Setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality (retired)',
   must_change_password: 'Must change password', roles: 'Roles', outcome: 'Outcome', cash_collected: 'Cash',
   prospect_name: 'Prospect', report_date: 'Date', sets_booked: 'Sets', calls_on_calendar: 'On calendar',
   calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ', source_id: 'Source', dq_reason_id: 'DQ reason',
@@ -412,8 +412,8 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
         )}
         <p className="muted small">Some calls really have no triager; leave those as No triager. To correct a call that already has both, open the closer from the dashboard.</p>
 
-        <PickList list="lead_sources" title="Lead sources" items={sources ?? []}
-          hint="Closers pick one of these for every call they add by hand. Untick Active to retire a source without losing its history." />
+        <PickList list="lead_sources" title="Possible sources" items={sources ?? []}
+          hint="Where a lead can come from. Setters, DM setters and triagers pick one for every lead they add, and closers for every call they add by hand. Add new ones here any time. Untick Active to retire a source without losing its history." />
         <PickList list="dq_reasons" title="DQ reasons" items={reasons ?? []}
           hint="Closers pick one of these when they mark a call Disqualified." />
 

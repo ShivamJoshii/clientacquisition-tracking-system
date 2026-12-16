@@ -12,6 +12,7 @@ import Flash from '@/components/Flash'
 import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import CallForm from '@/components/CallForm'
+import CallSearch from '@/components/CallSearch'
 import { eocBody, notifyEoc } from '@/lib/notify'
 
 async function addCall(formData: FormData) {
@@ -77,7 +78,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
   const [{ data: calls }, { data: eod }, { data: setters }, { data: triagers }, { data: reasons }, { data: overdue }, { count: upcoming }, { data: sources }, { data: booked }] = await Promise.all([
     supabase
       .from('closer_calls')
-      .select('id, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, notes, submitted_at, lead_id, source_id')
+      .select('id, prospect_name, setter_id, triager_id, outcome, cash_collected, notes, submitted_at, lead_id, source_id')
       .eq('closer_id', rep.id)
       .eq('report_date', date)
       .order('submitted_at'),
@@ -90,8 +91,10 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
     supabase.from('closer_calls').select('id', { count: 'exact', head: true }).eq('closer_id', rep.id).is('outcome', null)
       .gt('report_date', today),
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
-    supabase.from('closer_calls').select('prospect_name').eq('closer_id', rep.id).is('outcome', null).order('report_date').limit(200),
+    supabase.from('closer_calls').select('id, prospect_name, report_date, outcome').eq('closer_id', rep.id)
+      .order('report_date', { ascending: false }).order('submitted_at').limit(1000),
   ])
+  const mine = [...(booked ?? [])].sort((a, b) => a.report_date.localeCompare(b.report_date))
   const pendingToday = (calls ?? []).filter((c) => !c.outcome).length
   const setterName = (id: string | null) => setters?.find((s) => s.id === id)?.name ?? 'Unassigned'
   const triagerName = (id: string | null) => triagers?.find((s) => s.id === id)?.name
@@ -136,7 +139,6 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
                       Setter: {setterName(c.setter_id)}
                       {c.triager_id && ` · Triager: ${triagerName(c.triager_id)}`}
                       {c.source_id && ` · Source: ${sources?.find((x) => x.id === c.source_id)?.name ?? 'Other'}`}
-                      {c.quality && ` · Quality ${c.quality}/5`}
                       {c.outcome === 'closed_won' && ` · ${money(c.cash_collected)}`} · {time(c.submitted_at, settings.time_zone)}
                     </span>
                   </Link>
@@ -144,7 +146,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
               ))}
             </ul>
           )}
-          {!!upcoming && <p className="muted small">{upcoming} booked for later days.</p>}
+          {!!upcoming && <p className="muted small">{upcoming} booked for later days. <a href="#all-calls">See all my calls</a></p>}
           {eod ? (
             <p className="flash ok">
               EOD confirmed for {prettyDate(date)} at {time(eod.confirmed_at, settings.time_zone)}.
@@ -165,8 +167,10 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
           )}
         </div>
 
+        <CallSearch calls={mine} today={today} />
+
         <h2>Add a call that is not on the list</h2>
-        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} reasons={reasons ?? []} sources={sources ?? []} booked={[...new Set((booked ?? []).map((b) => b.prospect_name))]} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
+        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} reasons={reasons ?? []} sources={sources ?? []} booked={[...new Set(mine.filter((b) => !b.outcome).map((b) => b.prospect_name))]} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
       </main>
     </>
   )

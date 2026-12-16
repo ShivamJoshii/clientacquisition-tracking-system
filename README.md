@@ -4,10 +4,10 @@ One mobile-friendly web app where setters, triagers and closers file their end-o
 
 - **Setters**: dials and sets booked, once a day. Reopening the day edits that day's entry.
 - **Triagers**: calls on calendar, held, pushed to a closer, DQ. No-shows are calculated.
-- **Closers**: one entry per call (prospect, setter responsible, triager responsible, outcome, a 1–5 prospect quality rating when the call happened, cash on a close, notes), plus a one-tap "Confirm EOD", which also works on a zero-call day.
+- **Closers**: one entry per call (prospect, setter responsible, triager responsible, outcome, cash on a close, notes). Closers can search every call assigned to them on My calls, plus a one-tap "Confirm EOD", which also works on a zero-call day.
 - **Managers**: dashboard with Overview, Setters, Closers and Triagers tabs; Today, Yesterday, This Week, This Month or a custom range; Submitted / Missing list; a page per rep with 7-day and 30-day views and every entry; an Admin page for reps, setter attribution, time zone, cut-off and the edit history.
 
-A person can hold several roles (for example triager and setter); managers assign roles on the Admin screen, and each person sees every form their roles allow. Setters and triagers are held accountable through the outcomes and quality ratings closers record against them.
+A person can hold several roles (for example triager and setter); managers assign roles on the Admin screen, and each person sees every form their roles allow. Setters and triagers are held accountable through the outcomes closers record against them. Every lead carries a source, picked from the Possible sources list on Admin.
 
 Stack: Next.js 16 (App Router) · Supabase (Postgres, email + password login, row level security) · Netlify.
 

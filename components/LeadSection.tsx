@@ -8,19 +8,20 @@ type Props = { supabase: SupabaseClient; repId: string; role: 'setter' | 'dm_set
 // The leads a setter or triager booked on a day, and the form to add one.
 // The "booked" number on the EOD is counted from this list.
 export default async function LeadSection({ supabase, repId, role, date, expected, step }: Props) {
-  const [{ data: leads }, { data: closers }] = await Promise.all([
+  const [{ data: leads }, { data: closers }, { data: sources }] = await Promise.all([
     supabase
       .from('leads')
-      .select('id, name, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name)')
+      .select('id, name, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name), source:lead_sources(name)')
       .eq('booked_by', repId)
       .eq('booked_on', date)
       .eq('booked_role', role)
       .order('created_at'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
+    supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
   ])
   const rows = (leads ?? []) as unknown as {
     id: string; name: string; call_date: string; call_time: string | null
-    group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null
+    group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null; source: { name: string } | null
   }[]
   const FLAGS = [
     { key: 'group_chat_done', label: 'Group chat created and resources sent' },
@@ -58,6 +59,7 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
                 <strong>{l.name}</strong>
                 <span className="small muted">
                   Closer: {l.closer?.name} · Call {prettyDate(l.call_date)}{l.call_time && `, ${prettyTime(l.call_time)}`}
+                  {l.source?.name && ` · Source: ${l.source.name}`}
                 </span>
                 <form action={deleteLead}>
                   <input type="hidden" name="lead_id" value={l.id} />
@@ -96,6 +98,17 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
             <button type="button" data-clear aria-label="Clear lead name" tabIndex={-1}>×</button>
           </span>
         </label>
+        {(sources ?? []).length > 0 && (
+          <label>
+            Source
+            <select name="source_id" required defaultValue="">
+              <option value="" disabled>Where did this lead come from?</option>
+              {sources!.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Closer
           <select name="closer_id" required defaultValue="">

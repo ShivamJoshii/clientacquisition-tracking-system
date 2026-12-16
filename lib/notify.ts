@@ -36,7 +36,6 @@ type CallValues = {
   prospect_name: string
   outcome: string | null
   cash_collected: number | null
-  quality: number | null
   notes: string | null
   dq_reason_id: string | null
   next_call_date: string | null
@@ -59,7 +58,6 @@ export async function eocBody(
   return {
     prospect: v.prospect_name,
     outcome: outcomeLabel(v.outcome),
-    quality: v.quality,
     call_date: date,
     closer,
     cash: v.cash_collected === null ? undefined : v.cash_collected.toLocaleString('en-US'),

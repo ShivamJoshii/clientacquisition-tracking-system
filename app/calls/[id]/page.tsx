@@ -47,7 +47,7 @@ export default async function EditCall({
   const { supabase, rep } = await requireRep('closer')
   const { data: call } = await supabase
     .from('closer_calls')
-    .select('id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, quality, notes, dq_reason_id, next_call_date, lead_id, follow_up_of, source_id')
+    .select('id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, notes, dq_reason_id, next_call_date, lead_id, follow_up_of, source_id')
     .eq('id', id)
     .maybeSingle()
   if (!call) notFound()
