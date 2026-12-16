@@ -646,6 +646,10 @@ reset role;
 select assert_eq('A cancel goes back to the DM setter', stage_of('Dora Dialer'), 'rebook/Dana DM');
 truncate net.sent;
 select private.pipeline_tick();
+select assert_eq('Pipeline Discord messages are off by default', (select count(*) from net.sent), 0::bigint);
+update pipeline_moves set notified = false where pipeline_id = (select id from pipeline where name = 'Dora Dialer');
+update settings set pipeline_discord = true where id;
+select private.pipeline_tick();
 select assert_eq('The person who gets a lead back is told in Discord',
   (select count(*) from net.sent where body->>'content' like '%New on your pipeline%Dana DM: Dora Dialer (Cancelled: back to who booked it)%'), 1::bigint);
 truncate net.sent;

@@ -112,7 +112,8 @@ async function savePipelineRules(formData: FormData) {
       back({ error: `${t.label}: enter a minimum and a maximum, with the maximum at least the minimum.` })
     pipeline_targets[t.key] = [lo, hi]
   }
-  const { error } = await supabase.from('settings').update({ ...values, pipeline_targets }).eq('id', true)
+  const pipeline_discord = formData.get('pipeline_discord') === 'on'
+  const { error } = await supabase.from('settings').update({ ...values, pipeline_targets, pipeline_discord }).eq('id', true)
   back(error ? { error: error.message } : { ok: 'Pipeline rules saved.' })
 }
 
@@ -246,7 +247,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
     supabase.from('lead_sources').select('id, name, active').order('sort').order('name'),
     supabase.from('dq_reasons').select('id, name, active').order('sort').order('name'),
     supabase.rpc('system_health'),
-    supabase.from('settings').select('reminder_minutes, rebook_hours, closer_days, no_contact_days, stale_days, pipeline_targets').single(),
+    supabase.from('settings').select('reminder_minutes, rebook_hours, closer_days, no_contact_days, stale_days, pipeline_targets, pipeline_discord').single(),
   ])
   const problems = ((health ?? []) as Row[]).filter((h) => !h.ok).length
   const names = new Map([...(reps ?? []), ...(sources ?? []), ...(reasons ?? [])].map((r: Row) => [r.id, r.name]))
@@ -458,6 +459,10 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
               </span>
             </label>
           ))}
+          <label className="tick">
+            <input type="checkbox" name="pipeline_discord" defaultChecked={!!extra?.pipeline_discord} />
+            <span>Post handoffs, 12-hour warnings and the Monday cleanup list to Discord</span>
+          </label>
           <button className="small-btn">Save pipeline rules</button>
         </form>
 
