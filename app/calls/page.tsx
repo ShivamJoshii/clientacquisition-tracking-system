@@ -94,6 +94,13 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
     supabase.from('closer_calls').select('id, prospect_name, report_date, outcome').eq('closer_id', rep.id)
       .order('report_date', { ascending: false }).order('submitted_at').limit(1000),
   ])
+  // What GoHighLevel last said about each lead's appointment, shown on calls still waiting for an outcome.
+  const leadIds = [...new Set((calls ?? []).filter((c) => !c.outcome && c.lead_id).map((c) => c.lead_id as string))]
+  const { data: ghl } = leadIds.length
+    ? await supabase.from('ghl_bookings').select('lead_id, status, updated_at').in('lead_id', leadIds).order('updated_at')
+    : { data: [] }
+  const ghlStatus = new Map((ghl ?? []).map((g) => [g.lead_id as string, g.status as string]))
+  const GHL_HINT: Record<string, string> = { no_show: 'GHL: no-show', cancelled: 'GHL: cancelled', showed: 'GHL: showed' }
   const mine = [...(booked ?? [])].sort((a, b) => a.report_date.localeCompare(b.report_date))
   const pendingToday = (calls ?? []).filter((c) => !c.outcome).length
   const setterName = (id: string | null) => setters?.find((s) => s.id === id)?.name ?? 'Unassigned'
@@ -135,6 +142,9 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
                   <Link href={`/calls/${c.id}`}>
                     <strong>{c.prospect_name}</strong>
                     <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
+                    {!c.outcome && c.lead_id && GHL_HINT[ghlStatus.get(c.lead_id) ?? ''] && (
+                      <span className="tag not_yet" data-ghl={ghlStatus.get(c.lead_id)}>{GHL_HINT[ghlStatus.get(c.lead_id)!]}</span>
+                    )}
                     <span className="small muted">
                       Setter: {setterName(c.setter_id)}
                       {c.triager_id && ` · Triager: ${triagerName(c.triager_id)}`}

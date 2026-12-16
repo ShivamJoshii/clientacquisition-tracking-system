@@ -1,14 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { addLead, deleteLead, setLeadFlag } from '@/lib/actions'
+import { addLead, claimGhlBooking, deleteLead, setLeadFlag } from '@/lib/actions'
 import { prettyTime } from '@/lib/leads'
 import { prettyDate } from '@/lib/dates'
+import { getSettings } from '@/lib/auth'
 
 type Props = { supabase: SupabaseClient; repId: string; role: 'setter' | 'dm_setter' | 'triager'; date: string; expected?: number; step?: boolean }
 
 // The leads a setter or triager booked on a day, and the form to add one.
 // The "booked" number on the EOD is counted from this list.
 export default async function LeadSection({ supabase, repId, role, date, expected, step }: Props) {
-  const [{ data: leads }, { data: closers }, { data: sources }] = await Promise.all([
+  const [{ data: leads }, { data: closers }, { data: sources }, { data: ghl }] = await Promise.all([
     supabase
       .from('leads')
       .select('id, name, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name), source:lead_sources(name)')
@@ -18,7 +19,19 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
       .order('created_at'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
+    // Booked in GoHighLevel through a calendar link, so GHL could not say who set it.
+    supabase
+      .from('ghl_bookings')
+      .select('appointment_id, name, starts_at, closer:reps!ghl_bookings_closer_id_fkey(name)')
+      .is('lead_id', null)
+      .not('closer_id', 'is', null)
+      .in('status', ['booked', 'confirmed', 'showed', 'no_show'])
+      .gte('created_at', new Date(Date.now() - 14 * 86400000).toISOString())
+      .order('created_at', { ascending: false })
+      .limit(30),
   ])
+  const tz = (await getSettings()).time_zone
+  const unclaimed = (ghl ?? []) as unknown as { appointment_id: string; name: string; starts_at: string | null; closer: { name: string } | null }[]
   const rows = (leads ?? []) as unknown as {
     id: string; name: string; call_date: string; call_time: string | null
     group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null; source: { name: string } | null
@@ -86,6 +99,30 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
             </li>
           ))}
         </ul>
+      )}
+      {unclaimed.length > 0 && (
+        <div className="card stack" id="ghl-unclaimed">
+          <h3>Booked in GoHighLevel <span className="tag">{unclaimed.length}</span></h3>
+          <p className="muted small">These calls came in from GHL without the name of who set them. Tap Mine on the ones you booked and they are added to your list.</p>
+          <ul className="calls">
+            {unclaimed.map((b) => (
+              <li key={b.appointment_id}>
+                <form action={claimGhlBooking} className="lead">
+                  <input type="hidden" name="appointment_id" value={b.appointment_id} />
+                  <input type="hidden" name="name" value={b.name} />
+                  <input type="hidden" name="role" value={role} />
+                  <input type="hidden" name="date" value={date} />
+                  <strong>{b.name}</strong>
+                  <span className="small muted">
+                    Closer: {b.closer?.name}
+                    {b.starts_at && ` · Call ${new Date(b.starts_at).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}
+                  </span>
+                  <button className="small-btn" aria-label={`${b.name} is mine`}>Mine</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <form action={addLead} className="card stack" id="add-lead" key={`${date}-${rows.length}`}>
         <h3>Add a lead</h3>

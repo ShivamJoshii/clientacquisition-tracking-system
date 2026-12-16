@@ -1,6 +1,7 @@
 -- Minimal stand-in for Supabase's auth schema and roles, for local tests only.
 create role anon nologin;
 create role authenticated nologin;
+create role service_role nologin;
 create schema auth;
 create table auth.users (id uuid primary key default gen_random_uuid(), email text);
 create function auth.jwt() returns jsonb language sql stable as $$
