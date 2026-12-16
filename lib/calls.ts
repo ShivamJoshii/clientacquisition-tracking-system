@@ -1,5 +1,5 @@
 import { isDate } from '@/lib/dates'
-import { OUTCOME_VALUES } from '@/lib/outcomes'
+import { OUTCOME_VALUES, REBOOK_OUTCOMES } from '@/lib/outcomes'
 
 // Reads the closer call form. Returns an error message or the row values.
 export function readCall(formData: FormData) {
@@ -21,10 +21,17 @@ export function readCall(formData: FormData) {
     if (!dq_reason_id) return { error: 'Pick the reason this lead was disqualified.' }
   }
   let next_call_date: string | null = null
-  if (outcome === 'follow_up_scheduled' || outcome === 'rescheduled') {
-    const raw = String(formData.get('next_call_date') ?? '')
-    if (isDate(raw)) next_call_date = raw
-    else if (outcome === 'follow_up_scheduled') return { error: 'Enter the date the follow-up is scheduled for.' }
+  const raw = String(formData.get('next_call_date') ?? '')
+  if (outcome === 'follow_up_scheduled') {
+    if (!isDate(raw)) return { error: 'Enter the date the follow-up is scheduled for.' }
+    next_call_date = raw
+  } else if (outcome && REBOOK_OUTCOMES.includes(outcome)) {
+    const again = String(formData.get('booked_again') ?? '')
+    if (again !== 'yes' && again !== 'no') return { error: 'Say whether this person has been booked again.' }
+    if (again === 'yes') {
+      if (!isDate(raw)) return { error: 'Enter the date this person is booked again for.' }
+      next_call_date = raw
+    }
   }
   return { values: { prospect_name, outcome, cash_collected, notes, dq_reason_id, next_call_date } }
 }

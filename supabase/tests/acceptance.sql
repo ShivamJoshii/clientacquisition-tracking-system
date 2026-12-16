@@ -656,7 +656,7 @@ update pipeline_moves set notified = false where pipeline_id = (select id from p
 update settings set pipeline_discord = true where id;
 select private.pipeline_tick();
 select assert_eq('The person who gets a lead back is told in Discord',
-  (select count(*) from net.sent where body->>'content' like '%New on your pipeline%Dana DM: Dora Dialer (Cancelled: back to who booked it)%'), 1::bigint);
+  (select count(*) from net.sent where body->>'content' like '%New on your pipeline%Dana DM: Dora Dialer (Cancelled, not booked again: back to who booked it)%'), 1::bigint);
 truncate net.sent;
 select private.pipeline_tick();
 select assert_eq('Under 12 hours left is not yet', (select count(*) from net.sent), 0::bigint);
@@ -773,5 +773,33 @@ select assert_eq('A lead''s source is copied to the closer''s call',
 update leads set source_id = (select id from lead_sources where name = 'Organic') where name = 'Sora Source';
 select assert_eq('Changing the lead''s source changes it on the call',
   (select s.name from closer_calls c join lead_sources s on s.id = c.source_id where c.prospect_name = 'Sora Source'), 'Organic');
+
+-- "Has this person been booked again?"
+select login('tia@example.com');
+set role authenticated;
+insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Rita Rebooked', '10:00', current_rep_id(), 'triager', id, team_today(), team_today() from reps where email = 'cara@example.com';
+select login('cara@example.com');
+update closer_calls set outcome = 'no_show', next_call_date = team_today() + 3 where prospect_name = 'Rita Rebooked';
+reset role;
+select assert_eq('A no-show already booked again stays with the closer', stage_of('Rita Rebooked'), 'booked/Cara Closer');
+select assert_eq('The new call is on the closer''s list for that day',
+  (select count(*) from closer_calls where prospect_name = 'Rita Rebooked' and outcome is null and report_date = team_today() + 3), 1::bigint);
+set role authenticated;
+update closer_calls set next_call_date = null where prospect_name = 'Rita Rebooked' and outcome = 'no_show';
+reset role;
+select assert_eq('Taking the new date away sends it back to who booked it', stage_of('Rita Rebooked'), 'rebook/Tia Triager');
+select assert_eq('and removes the call that was waiting',
+  (select count(*) from closer_calls where prospect_name = 'Rita Rebooked' and outcome is null), 0::bigint);
+set role authenticated;
+update closer_calls set outcome = 'rescheduled' where prospect_name = 'Rita Rebooked' and outcome = 'no_show';
+reset role;
+select assert_eq('A reschedule that is not booked again also goes back to who booked it', stage_of('Rita Rebooked'), 'rebook/Tia Triager');
+set role authenticated;
+update closer_calls set outcome = 'pitched_not_closed', next_call_date = team_today() + 5 where prospect_name = 'Rita Rebooked' and outcome = 'rescheduled';
+reset role;
+select assert_eq('A pitched call can be booked again and stays the closer''s', stage_of('Rita Rebooked'), 'closer/Cara Closer');
+select assert_eq('with its next call on the list',
+  (select count(*) from closer_calls where prospect_name = 'Rita Rebooked' and outcome is null and report_date = team_today() + 5), 1::bigint);
 
 \echo 'All acceptance tests passed.'

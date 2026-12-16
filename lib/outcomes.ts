@@ -9,6 +9,9 @@ export const OUTCOMES = [
   { value: 'completed_not_pitched', label: 'Completed – Not Pitched' },
 ] as const
 
+// Outcomes where the closer is asked whether the person has been booked again.
+export const REBOOK_OUTCOMES: string[] = ['pitched_not_closed', 'no_show', 'cancelled', 'rescheduled', 'completed_not_pitched']
+
 export const OUTCOME_VALUES: string[] = OUTCOMES.map((o) => o.value)
 
 export function outcomeLabel(value: string | null) {

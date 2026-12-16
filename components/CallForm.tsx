@@ -1,6 +1,6 @@
 'use client'
 import { useState } from 'react'
-import { OUTCOMES } from '@/lib/outcomes'
+import { OUTCOMES, REBOOK_OUTCOMES } from '@/lib/outcomes'
 
 type Person = { id: string; name: string }
 type Props = {
@@ -56,6 +56,8 @@ function PersonPicker({ name, label, people, value, empty, locked }: {
 
 export default function CallForm({ action, setters, triagers, reasons, sources, booked, date, submitLabel, lockAttribution, call }: Props) {
   const [outcome, setOutcome] = useState(call?.outcome ?? '')
+  // On a saved call the answer is known: a next call date means yes. On a new result it must be picked.
+  const [again, setAgain] = useState(call?.outcome && REBOOK_OUTCOMES.includes(call.outcome) ? (call.next_call_date ? 'yes' : 'no') : '')
   return (
     <form action={action} className="card stack">
       <input type="hidden" name="date" value={date} />
@@ -121,11 +123,23 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
           </select>
         </label>
       )}
-      {(outcome === 'follow_up_scheduled' || outcome === 'rescheduled') && (
+      {REBOOK_OUTCOMES.includes(outcome) && (
         <label>
-          {outcome === 'follow_up_scheduled' ? 'Follow-up date' : 'New call date (optional)'}
-          <input type="date" name="next_call_date" min={date} defaultValue={call?.next_call_date ?? ''}
-            required={outcome === 'follow_up_scheduled'} />
+          Has this person been booked again?
+          <select name="booked_again" value={again} onChange={(e) => setAgain(e.target.value)} required>
+            <option value="" disabled>Pick yes or no</option>
+            <option value="yes">Yes, a new call is booked</option>
+            <option value="no">No, not booked again</option>
+          </select>
+          {again === 'no' && ['no_show', 'cancelled', 'rescheduled'].includes(outcome) && (
+            <span className="small muted">This lead goes back to whoever booked it, to get them on the calendar again.</span>
+          )}
+        </label>
+      )}
+      {(outcome === 'follow_up_scheduled' || (REBOOK_OUTCOMES.includes(outcome) && again === 'yes')) && (
+        <label>
+          {outcome === 'follow_up_scheduled' ? 'Follow-up date' : 'New call date'}
+          <input type="date" name="next_call_date" min={date} defaultValue={call?.next_call_date ?? ''} required />
           <span className="small muted">The next call is added to your list for that day.</span>
         </label>
       )}
