@@ -1,3 +1,4 @@
+import EodNotes from '@/components/EodNotes'
 import Link from 'next/link'
 import { getToday, requireRep, type Role } from '@/lib/auth'
 import { addDays, isDate, prettyDate, startOfMonth, startOfWeek } from '@/lib/dates'
@@ -283,6 +284,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
               <BarChart title="Sets" points={series('sets_booked')} />
               <BarChart title="DQs sent to closers" points={series('s_dq')} empty="No DQs on the calls sent in this period." />
             </div>
+            <EodNotes supabase={supabase} repId={person.id} table="setter_eod" from={from} to={to} />
           </section>
         )}
 
@@ -306,6 +308,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
               <BarChart title="Booking links sent" points={series('m_links_sent')} />
               <BarChart title="Calls booked" points={series('m_calls_booked')} />
             </div>
+            <EodNotes supabase={supabase} repId={person.id} table="dm_setter_eod" from={from} to={to} />
           </section>
         )}
 

@@ -122,7 +122,7 @@ const FIELD: Record<string, string> = {
   must_change_password: 'Must change password', roles: 'Roles', outcome: 'Outcome', cash_collected: 'Cash',
   prospect_name: 'Prospect', report_date: 'Date', sets_booked: 'Sets', calls_on_calendar: 'On calendar',
   calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ', source_id: 'Source', dq_reason_id: 'DQ reason',
-  next_call_date: 'Next call', call_date: 'Call date', booked_on: 'Booked on', booked_by: 'Booked by', lead_id: 'Lead',
+  next_call_date: 'Next call', call_date: 'Call date', booked_on: 'Booked on', booked_by: 'Booked by', lead_id: 'Lead', notes: 'Notes',
 }
 const label = (f: string) => FIELD[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ')
 

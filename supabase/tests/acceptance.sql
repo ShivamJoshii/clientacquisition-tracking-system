@@ -802,4 +802,27 @@ select assert_eq('A pitched call can be booked again and stays the closer''s', s
 select assert_eq('with its next call on the list',
   (select count(*) from closer_calls where prospect_name = 'Rita Rebooked' and outcome is null and report_date = team_today() + 5), 1::bigint);
 
+-- Deposit outcome
+select login('cara@example.com');
+set role authenticated;
+insert into closer_calls (closer_id, report_date, prospect_name, outcome, cash_collected, next_call_date)
+values (current_rep_id(), team_today(), 'Dev Deposit', 'deposit', 500, team_today() + 4);
+reset role;
+select assert_eq('A deposit keeps the amount collected', (select cash_collected from closer_calls where prospect_name = 'Dev Deposit' and outcome = 'deposit'), 500::numeric);
+select assert_eq('A deposit counts as pitched but not as a close',
+  (select is_pitched and is_completed and not is_closed from closer_calls_scored where prospect_name = 'Dev Deposit' and outcome = 'deposit'), true);
+select assert_eq('A deposit keeps the lead with the closer', stage_of('Dev Deposit'), 'closer/Cara Closer');
+select assert_eq('and can book the next call',
+  (select count(*) from closer_calls where prospect_name = 'Dev Deposit' and outcome is null and report_date = team_today() + 4), 1::bigint);
+
+-- EOD notes
+select login('dana@example.com');
+set role authenticated;
+insert into dm_setter_eod (rep_id, report_date, new_messages, follow_ups, quality_convos, links_sent, calls_booked, notes)
+values (current_rep_id(), team_today() - 1, 1, 1, 1, 0, 0, 'Lots of price questions today')
+on conflict (rep_id, report_date) do update set notes = excluded.notes;
+reset role;
+select assert_eq('A DM setter can save notes on an EOD',
+  (select notes from dm_setter_eod e join reps r on r.id = e.rep_id where r.email = 'dana@example.com' and report_date = team_today() - 1), 'Lots of price questions today');
+
 \echo 'All acceptance tests passed.'

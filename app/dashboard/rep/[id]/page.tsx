@@ -95,7 +95,7 @@ function CallsTable({ calls, names, setters, triagers, back }: {
               <td>
                 <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
               </td>
-              <td>{c.outcome === 'closed_won' ? money(c.cash_collected) : ''}</td>
+              <td>{c.cash_collected != null ? money(c.cash_collected) : ''}</td>
               <td>
                 <AttributionForm callId={c.id} personId={c.setter_id} people={setters} back={back} />
               </td>
@@ -187,7 +187,7 @@ export default async function RepDetail({
       )
     }
     if (role === 'setter') {
-      const eods = await eodsFor('setter_eod', 'rep_id', 'report_date, dials, sets_booked, updated_at')
+      const eods = await eodsFor('setter_eod', 'rep_id', 'report_date, dials, sets_booked, notes, updated_at')
       sections.push(
         <section key={role}>
           <h2>Setter EODs</h2>
@@ -198,6 +198,7 @@ export default async function RepDetail({
                   <th>Date</th>
                   <th>Dials</th>
                   <th>Sets</th>
+                  <th>Notes</th>
                   <th>Last saved</th>
                 </tr>
               </thead>
@@ -207,6 +208,7 @@ export default async function RepDetail({
                     <td>{prettyDate(e.report_date)}</td>
                     <td>{num(e.dials)}</td>
                     <td>{num(e.sets_booked)}</td>
+                    <td className="eod-note">{e.notes}</td>
                     <td>{time(e.updated_at, settings.time_zone)}</td>
                   </tr>
                 ))}

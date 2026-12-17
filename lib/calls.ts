@@ -1,5 +1,5 @@
 import { isDate } from '@/lib/dates'
-import { OUTCOME_VALUES, REBOOK_OUTCOMES } from '@/lib/outcomes'
+import { CASH_OUTCOMES, OUTCOME_VALUES, REBOOK_OUTCOMES } from '@/lib/outcomes'
 
 // Reads the closer call form. Returns an error message or the row values.
 export function readCall(formData: FormData) {
@@ -11,8 +11,8 @@ export function readCall(formData: FormData) {
   if (!prospect_name) return { error: 'Enter the prospect name.' }
   if (outcome && !OUTCOME_VALUES.includes(outcome)) return { error: 'Pick an outcome from the list.' }
   let cash_collected: number | null = null
-  if (outcome === 'closed_won') {
-    if (!/^\d+(\.\d{1,2})?$/.test(cashRaw)) return { error: 'Enter the cash collected on the close.' }
+  if (outcome && CASH_OUTCOMES.includes(outcome)) {
+    if (!/^\d+(\.\d{1,2})?$/.test(cashRaw)) return { error: outcome === 'deposit' ? 'Enter the deposit amount collected.' : 'Enter the cash collected on the close.' }
     cash_collected = Number(cashRaw)
   }
   let dq_reason_id: string | null = null

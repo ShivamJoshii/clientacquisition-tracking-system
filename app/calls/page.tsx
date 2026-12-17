@@ -139,7 +139,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
                       Setter: {setterName(c.setter_id)}
                       {c.triager_id && ` · Triager: ${triagerName(c.triager_id)}`}
                       {c.source_id && ` · Source: ${sources?.find((x) => x.id === c.source_id)?.name ?? 'Other'}`}
-                      {c.outcome === 'closed_won' && ` · ${money(c.cash_collected)}`} · {time(c.submitted_at, settings.time_zone)}
+                      {c.cash_collected != null && ` · ${money(c.cash_collected)}`} · {time(c.submitted_at, settings.time_zone)}
                     </span>
                   </Link>
                 </li>

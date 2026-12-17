@@ -1,6 +1,6 @@
 'use client'
 import { useState } from 'react'
-import { OUTCOMES, REBOOK_OUTCOMES } from '@/lib/outcomes'
+import { CASH_OUTCOMES, OUTCOMES, REBOOK_OUTCOMES } from '@/lib/outcomes'
 
 type Person = { id: string; name: string }
 type Props = {
@@ -143,9 +143,9 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
           <span className="small muted">The next call is added to your list for that day.</span>
         </label>
       )}
-      {outcome === 'closed_won' && (
+      {CASH_OUTCOMES.includes(outcome) && (
         <label>
-          Cash collected ($)
+          {outcome === 'deposit' ? 'Deposit collected ($)' : 'Cash collected ($)'}
           <input name="cash_collected" type="number" inputMode="decimal" min={0} step="0.01" required
             defaultValue={call?.cash_collected ?? ''} />
         </label>

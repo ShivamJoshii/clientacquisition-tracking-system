@@ -133,6 +133,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(await page.locator('#all-calls .calls li').count() === 1 && (await page.locator('#all-calls .calls li').textContent()).includes('No-Show'), 'Searching All my calls finds a call that already has a result')
   await page.fill('#all-calls input[type=search]', '')
   await shot(page, '02-closer-my-calls')
+  await page.selectOption('select[name=outcome]', 'deposit')
+  ok(await page.locator('label:has-text("Deposit collected") input[name=cash_collected][required]').count() === 1 && await page.locator('select[name=booked_again]').count() === 1, 'Deposit asks for the amount and whether they are booked again')
+  await page.selectOption('select[name=outcome]', '')
   // edit cash on the close
   await page.click('text=Pat Prospect'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
   ok(await page.locator('select[name=setter_id]').count() === 0, 'Closer cannot change setter on an existing call')
@@ -231,7 +234,8 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 // Leads: a setter books a lead, the closer finds it waiting, a follow-up carries it forward
 {
   const page = await login('tia@example.com', true)
-  await page.fill('input[name=dials]', '40'); await page.fill('input[name=talk_minutes]', '75'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=conversations]', '8'); await page.fill('input[name=quality_convos]', '4'); await page.fill('input[name=disqualified]', '2'); await page.fill('input[name=sets_reported]', '2'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
+  await page.fill('input[name=dials]', '40'); await page.fill('input[name=talk_minutes]', '75'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=conversations]', '8'); await page.fill('input[name=quality_convos]', '4'); await page.fill('input[name=disqualified]', '2'); await page.fill('input[name=sets_reported]', '2'); await page.fill('textarea[name=notes]', 'Most people asked about price first'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
+  ok((await page.inputValue('textarea[name=notes]')) === 'Most people asked about price first', 'Setter EOD keeps the notes')
   const addLead = async (name, closer, chat = false) => {
     await page.fill('input[name=lead_name]', name)
     await page.selectOption('select[name=source_id]', { label: 'Referral' })
