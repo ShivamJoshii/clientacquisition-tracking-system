@@ -1,17 +1,17 @@
 import Link from 'next/link'
-import { MessageCircle, BarChart3, ChevronsUpDown, ClipboardList, KeyRound, Plus, X, LayoutDashboard, LogOut, PhoneCall, PhoneForwarded, Settings, TrendingUp, Users } from 'lucide-react'
-import { PERFORMANCE, SCREENS, roleLabel, type Rep } from '@/lib/auth'
+import { MessageCircle, BarChart3, ChevronsUpDown, ClipboardList, KeyRound, Layers, Plus, X, LayoutDashboard, LogOut, PhoneCall, PhoneForwarded, Settings, TrendingUp, Users } from 'lucide-react'
+import { PERFORMANCE, PIPELINE, SCREENS, roleLabel, type Rep } from '@/lib/auth'
 
 const ICONS: Record<string, typeof Users> = {
   '/dashboard': LayoutDashboard, '/leads': Users, '/calls': PhoneCall, '/setter': ClipboardList, '/dm': MessageCircle,
-  '/triager': PhoneForwarded, '/performance': TrendingUp, '/admin': Settings,
+  '/triager': PhoneForwarded, '/pipeline': Layers, '/performance': TrendingUp, '/admin': Settings,
 }
 const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 
 // A top bar; on a phone the links sit in a bottom tab bar.
 export default function Nav({ rep, active }: { rep: Rep; active?: string }) {
   const links = SCREENS.filter((s) => rep.roles.includes(s.role)).map((s) => ({ href: s.href, label: s.label }))
-  links.push(PERFORMANCE)
+  links.push(PIPELINE, PERFORMANCE)
   if (rep.roles.includes('manager')) links.push({ href: '/admin', label: 'Admin' })
   const quick = [
     rep.roles.includes('setter') && { href: '/setter#add-lead', label: 'Add a lead' },

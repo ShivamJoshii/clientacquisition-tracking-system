@@ -118,7 +118,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     await page.selectOption('select[name=source_id]', { label: name === 'Ned Noshow' ? 'Meta ads' : 'Webinar' })
     if (triager) await page.selectOption('select[name=triager_id]', { label: triager })
     await page.selectOption('select[name=outcome]', outcome)
-    if (quality) await page.selectOption('select[name=quality]', String(quality))
+    if (['no_show', 'pitched_not_closed'].includes(outcome)) await page.selectOption('select[name=booked_again]', 'no')
     if (outcome === 'disqualified') await page.selectOption('select[name=dq_reason_id]', { label: 'Wrong fit' })
     if (cash) await page.fill('input[name=cash_collected]', cash)
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save call")')])
@@ -128,7 +128,14 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await add('Dee Dq', 'Sid Setter', 'disqualified', null, null, 1)
   await add('Una Assigned', 'Unknown / Unassigned', 'pitched_not_closed', null, null, 3)
   ok((await page.locator('.calls li').count()) === 4, 'Closer sees 4 calls logged today')
+  ok((await page.locator('#all-calls').textContent()).includes('Every call assigned to you has a result'), 'All my calls is empty when nothing is waiting')
+  await page.fill('#all-calls input[type=search]', 'ned n')
+  ok(await page.locator('#all-calls .calls li').count() === 1 && (await page.locator('#all-calls .calls li').textContent()).includes('No-Show'), 'Searching All my calls finds a call that already has a result')
+  await page.fill('#all-calls input[type=search]', '')
   await shot(page, '02-closer-my-calls')
+  await page.selectOption('select[name=outcome]', 'deposit')
+  ok(await page.locator('label:has-text("Deposit collected") input[name=cash_collected][required]').count() === 1 && await page.locator('select[name=booked_again]').count() === 1, 'Deposit asks for the amount and whether they are booked again')
+  await page.selectOption('select[name=outcome]', '')
   // edit cash on the close
   await page.click('text=Pat Prospect'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
   ok(await page.locator('select[name=setter_id]').count() === 0, 'Closer cannot change setter on an existing call')
@@ -186,9 +193,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.goto(`${BASE}/dashboard?range=today&tab=triagers`); await shot(page, '13-dashboard-triagers')
   ok(await cell('Tia Triager', 'Held') === '14' && await cell('Tia Triager', 'Show rate') === '70.0%', 'Triagers tab: 14 held, 70% show rate')
   ok(await cell('Tia Triager', 'Calls') === '2' && await cell('Tia Triager', 'Closes') === '1', 'Triagers tab: 2 prospects sent to closers, 1 closed')
-  ok(await cell('Tia Triager', 'Avg quality') === '5.0 (1)', 'Triagers tab: average prospect quality 5.0 from 1 rating')
+  ok(await page.locator('th:has-text("quality")').count() === 0, 'Triagers tab no longer shows a quality rating')
   await page.goto(`${BASE}/dashboard?range=today&tab=setters`)
-  ok(await cell('Sid Setter', 'Avg quality') === '1.0 (1)' && await cell('Sid Setter', 'Low quality') === '100.0%', 'Setters tab: Sid quality 1.0, 100% low quality')
+  ok(await page.locator('th:has-text("Avg quality"), th:has-text("Low quality")').count() === 0, 'Setters tab no longer shows a quality rating')
   await page.goto(`${BASE}/dashboard?range=today`)
   ok(await page.locator('tr:has-text("Tia Triager")').count() === 2, 'Person with two reporting roles has a line per role on Submitted / Missing')
 
@@ -227,9 +234,11 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 // Leads: a setter books a lead, the closer finds it waiting, a follow-up carries it forward
 {
   const page = await login('tia@example.com', true)
-  await page.fill('input[name=dials]', '40'); await page.fill('input[name=talk_minutes]', '75'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=conversations]', '8'); await page.fill('input[name=quality_convos]', '4'); await page.fill('input[name=disqualified]', '2'); await page.fill('input[name=sets_reported]', '2'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
+  await page.fill('input[name=dials]', '40'); await page.fill('input[name=talk_minutes]', '75'); await page.fill('input[name=pickups]', '10'); await page.fill('input[name=conversations]', '8'); await page.fill('input[name=quality_convos]', '4'); await page.fill('input[name=disqualified]', '2'); await page.fill('input[name=sets_reported]', '2'); await page.fill('textarea[name=notes]', 'Most people asked about price first'); await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
+  ok((await page.inputValue('textarea[name=notes]')) === 'Most people asked about price first', 'Setter EOD keeps the notes')
   const addLead = async (name, closer, chat = false) => {
     await page.fill('input[name=lead_name]', name)
+    await page.selectOption('select[name=source_id]', { label: 'Referral' })
     await page.selectOption('select[name=closer_id]', { label: closer })
     await page.fill('input[name=call_time]', '14:30')
     if (chat) await page.check('input[name=group_chat_done]')
@@ -266,20 +275,20 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 }
 {
   const page = await login('cole@example.com', true)
-  ok(await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'Closer finds the booked lead waiting as a pending call')
+  ok(await page.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'Closer finds the booked lead waiting as a pending call')
+  ok(await page.locator('#all-calls .calls li:has-text("Lena Lead")').count() === 1, 'All my calls lists the open call without searching')
   await page.click('text=Lena Lead'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
   ok((await page.locator('.lead-info').textContent()).includes('2:30 PM') && (await page.locator('.lead-info').textContent()).includes('Handoff in Drive: done'),
     'Closer sees the call time and the handoff checkboxes before the call')
   await shot(page, '31-closer-lead-call')
   await page.selectOption('select[name=outcome]', 'disqualified')
-  await page.selectOption('select[name=quality]', '2')
   ok(await page.locator('select[name=dq_reason_id]').count() === 1, 'A DQ asks for the reason')
   await page.selectOption('select[name=outcome]', 'follow_up_scheduled')
   const d = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10)
   await page.fill('input[name=next_call_date]', d)
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save changes")')])
   await page.goto(`${BASE}/calls?date=${d}`)
-  ok(await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'A follow-up puts the lead on the closer\'s list for that date')
+  ok(await page.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'A follow-up puts the lead on the closer\'s list for that date')
   await shot(page, '32-closer-follow-up')
 }
 {
@@ -343,7 +352,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   for (const [k, v] of [['new_messages', '40'], ['follow_ups', '25'], ['quality_convos', '9'], ['links_sent', '5'], ['calls_booked', '1']]) await page.fill(`input[name=${k}]`, v)
   await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   ok((await page.locator('[data-sets=missing]').textContent()).includes('the 1 person'), 'DM setter is asked for the person behind the booked call')
-  await page.fill('input[name=lead_name]', 'Dee Em'); await page.selectOption('select[name=closer_id]', { label: 'Cole Closer' }); await page.fill('input[name=call_time]', '09:15')
+  await page.fill('input[name=lead_name]', 'Dee Em'); await page.selectOption('select[name=source_id]', { label: 'Organic' }); await page.selectOption('select[name=closer_id]', { label: 'Cole Closer' }); await page.fill('input[name=call_time]', '09:15')
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Add lead")')]); await page.waitForLoadState('networkidle')
   ok(await page.locator('[data-sets=done]').count() === 1, 'DM setter is done once the booked call has a person')
   await shot(page, '40-dm-setter-eod')
@@ -371,9 +380,13 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.goto(`${BASE}/calls?date=${d}`)
   await page.click('.calls li:has-text("Lena Lead") a'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
   await page.selectOption('select[name=outcome]', 'no_show')
+  ok(await page.locator('input[name=next_call_date]').count() === 0, 'A no-show asks if the person is booked again before any date')
+  await page.selectOption('select[name=booked_again]', 'yes')
+  ok(await page.locator('input[name=next_call_date][required]').count() === 1, 'Booked again: yes asks for the new date')
+  await page.selectOption('select[name=booked_again]', 'no')
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save changes")')]); await page.settle()
   ok(!page.url().includes(d) && (await page.locator('body').textContent()).includes('moved to today'), 'A result on a call booked for a later day is accepted and moves the call to today')
-  ok(await page.locator('.calls li:has-text("Lena Lead")').count() >= 1 && await page.locator('.calls li:has-text("Lena Lead") .tag.pending').count() === 0, 'The early call shows on today\'s list with its result')
+  ok(await page.locator('.calls li:has-text("Lena Lead")').count() >= 1 && await page.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 0, 'The early call shows on today\'s list with its result')
   await page.goto(`${BASE}/calls?date=${d}`)
   ok(await page.locator('.calls li:has-text("Lena Lead")').count() === 0, 'The later day no longer lists that call')
 }
@@ -384,12 +397,64 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.fill('input[name=prospect_name]', 'dee em')
   await page.selectOption('select[name=source_id]', { label: 'Webinar' })
   await page.selectOption('select[name=outcome]', 'no_show')
+  await page.selectOption('select[name=booked_again]', 'no')
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save call")')]); await page.settle()
   ok((await page.locator('body').textContent()).includes('already booked for you') && await page.locator('.calls li:has-text("Dee Em")').count() === 1
     && await page.locator('.calls li:has-text("Dee Em") .tag.pending').count() === 0, 'A typed name that matches a booked lead puts the result on that lead, not on a new call')
   const admin = await login('maya@example.com')
   await admin.goto(`${BASE}/leads`); await admin.settle()
   ok(await admin.locator('tbody tr:has-text("Dee Em")').count() === 1 && await admin.locator('tbody tr.by-closer:has-text("Dee Em")').count() === 0, 'The Leads page shows that lead once')
+}
+// Pipeline: a no-show goes back to the setter, who gets a response and rebooks it
+{
+  const page = await login('tia@example.com')
+  await page.goto(`${BASE}/pipeline`)
+  await shot(page, '50-pipeline-setter')
+  const row = page.locator('[data-stage=rebook] li[data-lead="Lena Lead"]')
+  ok(await row.count() === 1, 'A no-show comes back to the setter who booked it, under Needs a response')
+  { const t = await row.locator('.tag').first().textContent(); ok(/\d+h left/.test(t), 'It shows how long is left to get a response') }
+  ok(await page.locator('.target').count() === 1 && (await page.locator('.target').textContent()).includes('Aim for 100–150'), 'A phone setter sees their list size against 100 to 150')
+  await Promise.all([page.waitForNavigation(), row.locator('button[data-act=attempted]').click()]); await page.settle()
+  const tried = page.locator('[data-stage=rebook] li[data-lead="Lena Lead"]')
+  ok(await tried.locator('[data-status=no-response]').count() === 1 && /\d+h left/.test(await tried.locator('.tag').first().textContent()), 'Contacted, no response logs a try and the 72-hour clock keeps running')
+  await Promise.all([page.waitForNavigation(), tried.locator('button[data-act=communicating]').click()]); await page.settle()
+  const talking = page.locator('[data-stage=rebook] li[data-lead="Lena Lead"]')
+  ok((await talking.locator('.tag').first().textContent()).includes('Clock stopped') && await talking.locator('[data-status=communicating]').count() === 1, 'Communicating stops the 72-hour clock')
+  const r2 = page.locator('[data-stage=rebook] li[data-lead="Lena Lead"]')
+  await r2.locator('summary:has-text("Rebook")').click()
+  await r2.locator('select[name=closer_id]').selectOption({ label: 'Cara Closer' })
+  await Promise.all([page.waitForNavigation(), r2.locator('button:has-text("Book the call")').click()]); await page.settle()
+  ok((await page.locator('body').textContent()).includes('booked with a closer again') && await page.locator('li[data-lead="Lena Lead"]').count() === 0, 'Rebooking moves it off their list')
+  const cara = await login('cara@example.com')
+  ok(await cara.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'The closer finds the rebooked call on today\'s list')
+  await cara.goto(`${BASE}/pipeline`)
+  ok(await cara.locator('[data-stage=booked] li[data-lead="Lena Lead"]').count() === 1 && (await cara.locator('.target').textContent()).includes('Aim for 10–15'), 'It is on the closer\'s pipeline as a booked call, against a 10 to 15 target')
+}
+// A DM setter marks a lead DQ; no target for DM setters
+{
+  const page = await login('dina@example.com')
+  await page.goto(`${BASE}/pipeline`)
+  ok(await page.locator('.target').count() === 0, 'DM setters have no list-size target')
+  const row = page.locator('li[data-lead="Dee Em"]')
+  ok(await row.count() === 1, 'The DM setter gets their no-show back')
+  await row.locator('summary:has-text("Lost / DQ")').click()
+  await row.locator('select[name=dq_reason_id]').selectOption({ label: 'No money' })
+  await Promise.all([page.waitForNavigation(), row.locator('button[data-act=dq]').click()]); await page.settle()
+  ok(await page.locator('li[data-lead="Dee Em"]').count() === 0 && (await page.locator('body').textContent()).includes('marked DQ'), 'Marking DQ takes it out of the pipeline')
+}
+// Managers see every rep's list size and the latest handoffs, and set the rules
+{
+  const admin = await login('maya@example.com')
+  await admin.goto(`${BASE}/pipeline`)
+  await shot(admin, '51-pipeline-team')
+  ok(await admin.locator('table[data-table=pipeline-team] tr:has-text("Tia Triager")').count() === 1, 'The team view lists each rep with their pipeline')
+  ok(await admin.locator('tr:has-text("Lena Lead"):has-text("Cara Closer")').count() >= 1, 'Latest handoffs show where each lead went')
+  await admin.goto(`${BASE}/admin`)
+  await admin.fill('form[data-form=pipeline-rules] input[name=rebook_hours]', '48')
+  await Promise.all([admin.waitForNavigation(), admin.click('button:has-text("Save pipeline rules")')]); await admin.settle()
+  ok((await admin.locator('body').textContent()).includes('Pipeline rules saved') && await admin.inputValue('input[name=rebook_hours]') === '48', 'A manager can change the response window')
+  await admin.fill('form[data-form=pipeline-rules] input[name=rebook_hours]', '72')
+  await Promise.all([admin.waitForNavigation(), admin.click('button:has-text("Save pipeline rules")')]); await admin.settle()
 }
 // Reset password works and forces a new choice; the old one stops working
 {

@@ -5,6 +5,7 @@ import { count, dateField, q } from '@/lib/form'
 import { isDate, prettyDate } from '@/lib/dates'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
+import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import LeadSection from '@/components/LeadSection'
 import { appLink, notifyEod } from '@/lib/notify'
@@ -25,11 +26,12 @@ async function save(formData: FormData) {
   const values = Object.fromEntries(FIELDS.map((f) => [f.name, count(formData, f.name)]))
   if (!date || Object.values(values).some((v) => v === null))
     redirect(`/dm?${q({ date: date ?? today, error: 'Enter a whole number in every box. Use 0 where there were none.' })}`)
+  const notes = String(formData.get('notes') ?? '').trim().slice(0, 4000) || null
   const { error } = await supabase
     .from('dm_setter_eod')
-    .upsert({ rep_id: rep.id, report_date: date, ...values, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
+    .upsert({ rep_id: rep.id, report_date: date, ...values, notes, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
   const day = date as string
-  if (!error) await notifyEod({ role: 'dm_setter', name: rep.name, date: day, ...values, link: appLink(`/dm?date=${day}`) })
+  if (!error) await notifyEod({ role: 'dm_setter', name: rep.name, date: day, ...values, notes, link: appLink(`/dm?date=${day}`) })
   redirect(`/dm?${q(error ? { date: day, error: error.message } : { date: day, ok: '1' })}${error || !values.calls_booked ? '' : '#sets'}`)
 }
 
@@ -40,7 +42,7 @@ export default async function DmSetterEOD({ searchParams }: { searchParams: Prom
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
   const { data: entry } = await supabase
     .from('dm_setter_eod')
-    .select('new_messages, follow_ups, quality_convos, links_sent, calls_booked, updated_at')
+    .select('new_messages, follow_ups, quality_convos, links_sent, calls_booked, notes, updated_at')
     .eq('rep_id', rep.id)
     .eq('report_date', date)
     .maybeSingle()
@@ -54,6 +56,7 @@ export default async function DmSetterEOD({ searchParams }: { searchParams: Prom
           {prettyDate(date)} · {entry ? 'Already submitted. Saving again updates it.' : 'Not submitted yet.'}
         </p>
         <Flash ok={sp.ok === '1' ? `Saved for ${prettyDate(date)}.` : sp.ok} error={sp.error} />
+        {date === today && <CleanupNote supabase={supabase} repId={rep.id} today={today} />}
         <form action={save} className="card stack" key={date}>
           <label>
             DM setter
@@ -72,6 +75,10 @@ export default async function DmSetterEOD({ searchParams }: { searchParams: Prom
               {f.hint && <span className="small muted">{f.hint}</span>}
             </label>
           ))}
+          <label>
+            Notes (optional)
+            <textarea name="notes" rows={3} maxLength={4000} defaultValue={entry?.notes ?? ''} placeholder="Patterns you noticed, important conversations, anything that explains today's numbers." />
+          </label>
           <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
         </form>
         <LeadSection supabase={supabase} repId={rep.id} role="dm_setter" date={date} expected={entry ? entry.calls_booked : undefined} step />

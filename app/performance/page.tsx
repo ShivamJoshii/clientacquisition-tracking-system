@@ -1,3 +1,4 @@
+import EodNotes from '@/components/EodNotes'
 import Link from 'next/link'
 import { getToday, requireRep, type Role } from '@/lib/auth'
 import { addDays, isDate, prettyDate, startOfMonth, startOfWeek } from '@/lib/dates'
@@ -51,7 +52,6 @@ const withExtra = (days: Row[] | null, extra: Row[] | null, prefix: string) => {
   })
 }
 const hours = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`)
-const quality = (s: number, n: number) => (n > 0 ? (s / n).toFixed(1) : '–')
 type Total = (k: string) => number
 
 // Side-by-side columns when several people are picked: one table per role.
@@ -68,7 +68,6 @@ const COMPARE: { role: Role; title: string; cols: [string, (t: Total) => string]
       ['Show rate', (t) => pct(rate(t('s_showed'), t('s_reported')))],
       ['DQ rate', (t) => pct(rate(t('s_dq'), t('s_reported')))],
       ['Closes', (t) => num(t('s_closed'))],
-      ['Lead quality', (t) => quality(t('s_quality_sum'), t('s_rated'))],
     ],
     charts: [['Dials', 'dials'], ['Sets', 'sets_booked']],
   },
@@ -96,7 +95,6 @@ const COMPARE: { role: Role; title: string; cols: [string, (t: Total) => string]
       ["Pushed leads the closer DQ'd", (t) => pct(rate(t('g_dq'), t('g_reported')))],
       ['Show rate with closer', (t) => pct(rate(t('g_showed'), t('g_reported')))],
       ['Closes', (t) => num(t('g_closed'))],
-      ['Lead quality', (t) => quality(t('g_quality_sum'), t('g_rated'))],
     ],
     charts: [['Calls held', 't_held'], ['Pushed to closers', 't_pushed']],
   },
@@ -275,7 +273,6 @@ export default async function Performance({ searchParams }: { searchParams: Prom
               <Stat label="Show rate" value={pct(rate(t('s_showed'), t('s_reported')))} team={pct(rate(a('s_showed'), a('s_reported')))} note="of calls sent" />
               <Stat label="DQ rate" value={pct(rate(t('s_dq'), t('s_reported')))} team={pct(rate(a('s_dq'), a('s_reported')))} note={`${num(t('s_dq'))} sent to closers`} />
               <Stat label="Closes" value={num(t('s_closed'))} />
-              <Stat label="Lead quality" value={quality(t('s_quality_sum'), t('s_rated'))} team={quality(a('s_quality_sum'), a('s_rated'))} note="closer rating, 1 to 5" />
             </div>
             <div className="charts">
               <BarChart title="Dials" points={series('dials')} />
@@ -287,6 +284,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
               <BarChart title="Sets" points={series('sets_booked')} />
               <BarChart title="DQs sent to closers" points={series('s_dq')} empty="No DQs on the calls sent in this period." />
             </div>
+            <EodNotes supabase={supabase} repId={person.id} table="setter_eod" from={from} to={to} />
           </section>
         )}
 
@@ -310,6 +308,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
               <BarChart title="Booking links sent" points={series('m_links_sent')} />
               <BarChart title="Calls booked" points={series('m_calls_booked')} />
             </div>
+            <EodNotes supabase={supabase} repId={person.id} table="dm_setter_eod" from={from} to={to} />
           </section>
         )}
 
@@ -324,7 +323,6 @@ export default async function Performance({ searchParams }: { searchParams: Prom
               <Stat label="Pushed leads the closer DQ'd" value={pct(rate(t('g_dq'), t('g_reported')))} team={pct(rate(a('g_dq'), a('g_reported')))} note={`${num(t('g_dq'))} of ${num(t('g_reported'))} reported`} />
               <Stat label="Show rate with closer" value={pct(rate(t('g_showed'), t('g_reported')))} team={pct(rate(a('g_showed'), a('g_reported')))} />
               <Stat label="Closes" value={num(t('g_closed'))} />
-              <Stat label="Lead quality" value={quality(t('g_quality_sum'), t('g_rated'))} team={quality(a('g_quality_sum'), a('g_rated'))} note="closer rating, 1 to 5" />
             </div>
             <div className="charts">
               <BarChart title="Calls held" points={series('t_held')} />
@@ -358,7 +356,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
               <div className="scroll">
                 <table>
                   <thead>
-                    <tr><th>Sent by</th><th>Role</th><th>Calls</th><th>Showed</th><th>DQs</th><th>DQ rate</th><th>Closes</th><th>Avg quality</th></tr>
+                    <tr><th>Sent by</th><th>Role</th><th>Calls</th><th>Showed</th><th>DQs</th><th>DQ rate</th><th>Closes</th></tr>
                   </thead>
                   <tbody>
                     {(senders as Row[]).map((s) => (
@@ -370,7 +368,6 @@ export default async function Performance({ searchParams }: { searchParams: Prom
                         <td>{num(s.dqs)}</td>
                         <td>{pct(rate(Number(s.dqs), Number(s.calls)))}</td>
                         <td>{num(s.closes)}</td>
-                        <td>{s.avg_quality ?? '–'}</td>
                       </tr>
                     ))}
                   </tbody>

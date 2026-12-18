@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getSettings, getToday, requireRep, roleLabel } from '@/lib/auth'
 import { addDays, prettyDate, resolveRange } from '@/lib/dates'
-import { money, num, pct, quality, ratio, time } from '@/lib/format'
+import { money, num, pct, ratio, time } from '@/lib/format'
 import { outcomeLabel } from '@/lib/outcomes'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
@@ -26,8 +26,6 @@ const SUMMARY: Record<string, { title: string; fn: string; idKey: string; stats:
       ['DQ rate', (r) => pct(r.dq_rate)],
       ['Closes', (r) => num(r.closes)],
       ['Cash', (r) => money(r.cash)],
-      ['Avg quality', (r) => quality(r.avg_quality, r.rated_calls)],
-      ['Low quality', (r) => pct(r.low_quality_rate)],
     ],
   },
   unassigned: {
@@ -65,8 +63,6 @@ const SUMMARY: Record<string, { title: string; fn: string; idKey: string; stats:
       ['Push rate', (r) => pct(r.push_rate)],
       ['Sent to closers', (r) => num(r.closer_calls)],
       ['Closes', (r) => num(r.closer_closes)],
-      ['Avg quality', (r) => quality(r.avg_quality, r.rated_calls)],
-      ['Low quality', (r) => pct(r.low_quality_rate)],
     ],
   },
 }
@@ -84,7 +80,6 @@ function CallsTable({ calls, names, setters, triagers, back }: {
             <th>Prospect</th>
             <th>Closer</th>
             <th>Outcome</th>
-            <th>Quality</th>
             <th>Cash</th>
             <th>Setter</th>
             <th>Triager</th>
@@ -100,8 +95,7 @@ function CallsTable({ calls, names, setters, triagers, back }: {
               <td>
                 <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
               </td>
-              <td>{c.quality ? `${c.quality}/5` : ''}</td>
-              <td>{c.outcome === 'closed_won' ? money(c.cash_collected) : ''}</td>
+              <td>{c.cash_collected != null ? money(c.cash_collected) : ''}</td>
               <td>
                 <AttributionForm callId={c.id} personId={c.setter_id} people={setters} back={back} />
               </td>
@@ -163,7 +157,7 @@ export default async function RepDetail({
   const callsWhere = async (col: 'closer_id' | 'setter_id' | 'triager_id', value: string | null) => {
     let query = supabase
       .from('closer_calls')
-      .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome, cash_collected, quality, notes, submitted_at')
+      .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome, cash_collected, notes, submitted_at')
       .gte('report_date', range.from)
       .lte('report_date', range.to)
       .order('report_date', { ascending: false })
@@ -193,7 +187,7 @@ export default async function RepDetail({
       )
     }
     if (role === 'setter') {
-      const eods = await eodsFor('setter_eod', 'rep_id', 'report_date, dials, sets_booked, updated_at')
+      const eods = await eodsFor('setter_eod', 'rep_id', 'report_date, dials, sets_booked, notes, updated_at')
       sections.push(
         <section key={role}>
           <h2>Setter EODs</h2>
@@ -204,6 +198,7 @@ export default async function RepDetail({
                   <th>Date</th>
                   <th>Dials</th>
                   <th>Sets</th>
+                  <th>Notes</th>
                   <th>Last saved</th>
                 </tr>
               </thead>
@@ -213,6 +208,7 @@ export default async function RepDetail({
                     <td>{prettyDate(e.report_date)}</td>
                     <td>{num(e.dials)}</td>
                     <td>{num(e.sets_booked)}</td>
+                    <td className="eod-note">{e.notes}</td>
                     <td>{time(e.updated_at, settings.time_zone)}</td>
                   </tr>
                 ))}

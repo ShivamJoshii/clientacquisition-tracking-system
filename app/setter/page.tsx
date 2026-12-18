@@ -5,6 +5,7 @@ import { count, dateField, q } from '@/lib/form'
 import { isDate, prettyDate } from '@/lib/dates'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
+import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import LeadSection from '@/components/LeadSection'
 import { appLink, notifyEod } from '@/lib/notify'
@@ -17,6 +18,7 @@ async function save(formData: FormData) {
   const n = (k: string) => count(formData, k)
   const dials = n('dials'), talk_minutes = n('talk_minutes'), pickups = n('pickups'), conversations = n('conversations')
   const quality_convos = n('quality_convos'), disqualified = n('disqualified'), sets_reported = n('sets_reported')
+  const notes = String(formData.get('notes') ?? '').trim().slice(0, 4000) || null
   const fail = (error: string): never => redirect(`/setter?${q({ date: date ?? today, error })}`)
   if (!date || [dials, talk_minutes, pickups, conversations, quality_convos, disqualified, sets_reported].some((v) => v === null))
     fail('Enter a whole number in every box. Use 0 where there were none.')
@@ -29,7 +31,7 @@ async function save(formData: FormData) {
     .upsert(
       {
         rep_id: rep.id, report_date: date, dials, talk_minutes, pickups, conversations, quality_convos, disqualified,
-        sets_reported, submitted_at: new Date().toISOString(),
+        sets_reported, notes, submitted_at: new Date().toISOString(),
       },
       { onConflict: 'rep_id,report_date' },
     )
@@ -37,7 +39,7 @@ async function save(formData: FormData) {
   if (!error)
     await notifyEod({
       role: 'setter', name: rep.name, date: day, dials, pickups, conversations, quality_convos, disqualified, talk_minutes,
-      sets: sets_reported, link: appLink(`/setter?date=${day}`),
+      sets: sets_reported, notes, link: appLink(`/setter?date=${day}`),
     })
   redirect(`/setter?${q(error ? { date: day, error: error.message } : { date: day, ok: '1' })}${error || !sets_reported ? '' : '#sets'}`)
 }
@@ -49,7 +51,7 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
   const { data: entry } = await supabase
     .from('setter_eod')
-    .select('dials, talk_minutes, pickups, conversations, quality_convos, disqualified, sets_reported, sets_booked, updated_at')
+    .select('dials, talk_minutes, pickups, conversations, quality_convos, disqualified, sets_reported, sets_booked, notes, updated_at')
     .eq('rep_id', rep.id)
     .eq('report_date', date)
     .maybeSingle()
@@ -63,6 +65,7 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
           {prettyDate(date)} · {entry ? 'Already submitted. Saving again updates it.' : 'Not submitted yet.'}
         </p>
         <Flash ok={sp.ok === '1' ? `Saved for ${prettyDate(date)}.` : sp.ok} error={sp.error} />
+        {date === today && <CleanupNote supabase={supabase} repId={rep.id} today={today} />}
         <form action={save} className="card stack" key={date}>
           <label>
             Setter
@@ -106,6 +109,10 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
             Sets
             <input name="sets_reported" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.sets_reported ?? ''} />
             <span className="small muted">Calls you booked with a closer today. Step 2 asks who they were.</span>
+          </label>
+          <label>
+            Notes (optional)
+            <textarea name="notes" rows={3} maxLength={4000} defaultValue={entry?.notes ?? ''} placeholder="Patterns you noticed, important conversations, anything that explains today's numbers." />
           </label>
           <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
         </form>

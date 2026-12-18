@@ -22,7 +22,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
     .select(
       'id, name, call_time, group_chat_done, handoff_in_drive, notes, booked_on, call_date, booked_role, booked_by, closer_id, source_id, ' +
         'source:lead_sources(name), booker:reps!leads_booked_by_fkey(name), closer:reps!leads_closer_id_fkey(name), ' +
-        'calls:closer_calls(id, report_date, outcome, quality, follow_up_of, reason:dq_reasons(name))',
+        'calls:closer_calls(id, report_date, outcome, follow_up_of, reason:dq_reasons(name))',
     )
     .gte('booked_on', from)
     .lte('booked_on', to)
@@ -36,7 +36,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
   // Calls a closer typed in by hand have no lead behind them. They are listed here too, so every
   // prospect the team spoke to is on one page.
   const callCols =
-    'id, prospect_name, report_date, outcome, quality, follow_up_of, closer_id, setter_id, triager_id, ' +
+    'id, prospect_name, report_date, outcome, follow_up_of, closer_id, setter_id, triager_id, ' +
     'source:lead_sources(name), closer:reps!closer_calls_closer_id_fkey(name), setter:reps!closer_calls_setter_id_fkey(name), ' +
     'triager:reps!closer_calls_triager_id_fkey(name), reason:dq_reasons(name)'
   let manual = supabase
@@ -58,7 +58,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
     manual,
     supabase
       .from('closer_calls')
-      .select('id, report_date, outcome, quality, follow_up_of, reason:dq_reasons(name)')
+      .select('id, report_date, outcome, follow_up_of, reason:dq_reasons(name)')
       .is('lead_id', null)
       .not('follow_up_of', 'is', null)
       .gte('report_date', from)
@@ -139,7 +139,6 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                   <th>Closer</th>
                   <th>Call</th>
                   <th>Outcome</th>
-                  <th>Quality</th>
                 </tr>
               </thead>
               <tbody>
@@ -149,6 +148,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                     <tr key={l.id}>
                       <td>
                         <strong>{l.name}</strong>
+                        {l.source?.name && <div className="small muted">Source: {l.source.name}</div>}
                         {l.notes && <div className="small muted">{l.notes}</div>}
                       </td>
                       <td><span className={`tag ${l.group_chat_done ? 'submitted' : 'pending'}`}>{l.group_chat_done ? 'Done' : 'Not yet'}</span></td>
@@ -164,7 +164,6 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                         <span className={`tag ${c?.outcome ?? 'pending'}`}>{outcomeLabel(c?.outcome ?? null)}</span>
                         {c?.reason?.name && <div className="small muted">{c.reason.name}</div>}
                       </td>
-                      <td>{c?.quality ? `${c.quality}/5` : '–'}</td>
                     </tr>
                   )
                 })}
@@ -194,7 +193,6 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                         <span className={`tag ${now.outcome ?? 'pending'}`}>{outcomeLabel(now.outcome ?? null)}</span>
                         {now.reason?.name && <div className="small muted">{now.reason.name}</div>}
                       </td>
-                      <td>{now.quality ? `${now.quality}/5` : '–'}</td>
                     </tr>
                   )
                 })}

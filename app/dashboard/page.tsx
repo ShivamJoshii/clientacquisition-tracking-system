@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { getSettings, getToday, requireRep, roleLabel } from '@/lib/auth'
 import { addDays, prettyDate, resolveRange } from '@/lib/dates'
-import { money, num, pct, quality, ratio, time } from '@/lib/format'
+import { money, num, pct, ratio, time } from '@/lib/format'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import RangeFilter from '@/components/RangeFilter'
@@ -219,8 +219,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <th>Resched.</th>
                 <th>Closes</th>
                 <th>Cash</th>
-                <th>Avg quality</th>
-                <th>Low quality</th>
               </tr>
             </thead>
             <tbody>
@@ -244,8 +242,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <td>{num(r.reschedules)}</td>
                   <td>{num(r.closes)}</td>
                   <td>{money(r.cash)}</td>
-                  <td>{quality(r.avg_quality, r.rated_calls)}</td>
-                  <td>{pct(r.low_quality_rate)}</td>
                 </tr>
               ))}
             </tbody>
@@ -274,7 +270,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <th>DQ rate</th>
                   <th>Closes</th>
                   <th>Cash</th>
-                  <th>Avg quality</th>
                 </tr>
               </thead>
               <tbody>
@@ -298,7 +293,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                     <td>{pct(r.dq_rate)}</td>
                     <td>{num(r.closes)}</td>
                     <td>{money(r.cash)}</td>
-                    <td>{r.avg_quality ?? '–'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -306,7 +300,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           </div>
         )}
         <p className="muted small">
-          Quality is the closer's 1–5 rating of each prospect who showed up; low quality = rated 1 or 2.
           Dials and sets come from setter EODs, and DM numbers from DM setter EODs; calls booked counts the people
           they added. Call outcomes come from what closers report, attributed to the setter
           they picked. Sets booked in this range are not the denominator for these outcomes. No-show and cancellation
@@ -405,7 +398,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               <tr>
                 <th></th>
                 <th colSpan={6} className="group">Their triage EOD</th>
-                <th colSpan={7} className="group">Prospects they sent to closers</th>
+                <th colSpan={5} className="group">Prospects they sent to closers</th>
               </tr>
               <tr>
                 <th>Triager</th>
@@ -420,8 +413,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <th>DQ rate</th>
                 <th>Closes</th>
                 <th>Cash</th>
-                <th>Avg quality</th>
-                <th>Low quality</th>
               </tr>
             </thead>
             <tbody>
@@ -442,8 +433,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <td>{pct(r.closer_dq_rate)}</td>
                   <td>{num(r.closer_closes)}</td>
                   <td>{money(r.closer_cash)}</td>
-                  <td>{quality(r.avg_quality, r.rated_calls)}</td>
-                  <td>{pct(r.low_quality_rate)}</td>
                 </tr>
               ))}
             </tbody>
@@ -451,7 +440,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </div>
         <p className="muted small">
           Left: what each triager reported in their EOD (no-shows = on calendar − held). Right: what closers reported
-          on calls where they named this triager, including the closer's 1–5 quality rating (low quality = 1 or 2).
+          on calls where they named this triager.
         </p>
       </>
     )

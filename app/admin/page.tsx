@@ -83,12 +83,46 @@ async function saveSettings(formData: FormData) {
   back(error ? { error: error.message } : { ok: 'Settings saved.' })
 }
 
+const PIPE_NUMBERS = [
+  { name: 'rebook_hours', label: 'Hours to get a response after a no-show', min: 1, max: 720 },
+  { name: 'closer_days', label: 'Days a closer owns a qualified lead', min: 1, max: 365 },
+  { name: 'no_contact_days', label: 'Days with no contact before a lead drops out', min: 1, max: 365 },
+  { name: 'stale_days', label: 'Weekly cleanup: days with no contact', min: 1, max: 60 },
+] as const
+const PIPE_TARGETS = [
+  { key: 'setter', label: 'Phone setter list size' },
+  { key: 'closer', label: 'Closer list size' },
+  { key: 'triager', label: 'Triager list size' },
+] as const
+
+async function savePipelineRules(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('manager')
+  const values: Record<string, number> = {}
+  for (const f of PIPE_NUMBERS) {
+    const n = Number(formData.get(f.name))
+    if (!Number.isInteger(n) || n < f.min || n > f.max) back({ error: `${f.label}: enter a whole number from ${f.min} to ${f.max}.` })
+    values[f.name] = n
+  }
+  const pipeline_targets: Record<string, [number, number]> = {}
+  for (const t of PIPE_TARGETS) {
+    const lo = Number(formData.get(`${t.key}_min`))
+    const hi = Number(formData.get(`${t.key}_max`))
+    if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 0 || hi < lo || hi > 10000)
+      back({ error: `${t.label}: enter a minimum and a maximum, with the maximum at least the minimum.` })
+    pipeline_targets[t.key] = [lo, hi]
+  }
+  const pipeline_discord = formData.get('pipeline_discord') === 'on'
+  const { error } = await supabase.from('settings').update({ ...values, pipeline_targets, pipeline_discord }).eq('id', true)
+  back(error ? { error: error.message } : { ok: 'Pipeline rules saved.' })
+}
+
 const FIELD: Record<string, string> = {
-  setter_id: 'Setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality',
+  setter_id: 'Setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality (retired)',
   must_change_password: 'Must change password', roles: 'Roles', outcome: 'Outcome', cash_collected: 'Cash',
   prospect_name: 'Prospect', report_date: 'Date', sets_booked: 'Sets', calls_on_calendar: 'On calendar',
   calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ', source_id: 'Source', dq_reason_id: 'DQ reason',
-  next_call_date: 'Next call', call_date: 'Call date', booked_on: 'Booked on', booked_by: 'Booked by', lead_id: 'Lead',
+  next_call_date: 'Next call', call_date: 'Call date', booked_on: 'Booked on', booked_by: 'Booked by', lead_id: 'Lead', notes: 'Notes',
 }
 const label = (f: string) => FIELD[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ')
 
@@ -213,7 +247,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
     supabase.from('lead_sources').select('id, name, active').order('sort').order('name'),
     supabase.from('dq_reasons').select('id, name, active').order('sort').order('name'),
     supabase.rpc('system_health'),
-    supabase.from('settings').select('reminder_minutes').single(),
+    supabase.from('settings').select('reminder_minutes, rebook_hours, closer_days, no_contact_days, stale_days, pipeline_targets, pipeline_discord').single(),
   ])
   const problems = ((health ?? []) as Row[]).filter((h) => !h.ok).length
   const names = new Map([...(reps ?? []), ...(sources ?? []), ...(reasons ?? [])].map((r: Row) => [r.id, r.name]))
@@ -378,8 +412,8 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
         )}
         <p className="muted small">Some calls really have no triager; leave those as No triager. To correct a call that already has both, open the closer from the dashboard.</p>
 
-        <PickList list="lead_sources" title="Lead sources" items={sources ?? []}
-          hint="Closers pick one of these for every call they add by hand. Untick Active to retire a source without losing its history." />
+        <PickList list="lead_sources" title="Possible sources" items={sources ?? []}
+          hint="Where a lead can come from. Setters, DM setters and triagers pick one for every lead they add, and closers for every call they add by hand. Add new ones here any time. Untick Active to retire a source without losing its history." />
         <PickList list="dq_reasons" title="DQ reasons" items={reasons ?? []}
           hint="Closers pick one of these when they mark a call Disqualified." />
 
@@ -402,6 +436,34 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
             <input type="number" name="reminder_minutes" min={0} max={600} step={5} defaultValue={extra?.reminder_minutes ?? 30} required />
           </label>
           <button className="small-btn">Save settings</button>
+        </form>
+
+        <h2>Pipeline rules</h2>
+        <p className="muted small">
+          How long each person owns a lead before it moves on, and the list size each role works towards. Targets are
+          goals shown on each person&apos;s pipeline, not caps. DM setters have no target.
+        </p>
+        <form action={savePipelineRules} className="card row-form settings" data-form="pipeline-rules">
+          {PIPE_NUMBERS.map((f) => (
+            <label key={f.name}>
+              {f.label}
+              <input type="number" name={f.name} min={f.min} max={f.max} step={1} required defaultValue={extra?.[f.name] ?? ''} />
+            </label>
+          ))}
+          {PIPE_TARGETS.map((t) => (
+            <label key={t.key}>
+              {t.label} (min to max)
+              <span className="pair">
+                <input type="number" name={`${t.key}_min`} min={0} step={1} required aria-label={`${t.label} minimum`} defaultValue={extra?.pipeline_targets?.[t.key]?.[0] ?? ''} />
+                <input type="number" name={`${t.key}_max`} min={0} step={1} required aria-label={`${t.label} maximum`} defaultValue={extra?.pipeline_targets?.[t.key]?.[1] ?? ''} />
+              </span>
+            </label>
+          ))}
+          <label className="tick">
+            <input type="checkbox" name="pipeline_discord" defaultChecked={!!extra?.pipeline_discord} />
+            <span>Post handoffs, 12-hour warnings and the Monday cleanup list to Discord</span>
+          </label>
+          <button className="small-btn">Save pipeline rules</button>
         </form>
 
         <h2>Discord missed-report alert</h2>

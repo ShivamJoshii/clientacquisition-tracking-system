@@ -1,5 +1,6 @@
 export const OUTCOMES = [
   { value: 'closed_won', label: 'Closed Won' },
+  { value: 'deposit', label: 'Deposit Taken' },
   { value: 'pitched_not_closed', label: 'Pitched – Not Closed' },
   { value: 'follow_up_scheduled', label: 'Follow-Up Scheduled' },
   { value: 'disqualified', label: 'Disqualified' },
@@ -9,6 +10,9 @@ export const OUTCOMES = [
   { value: 'completed_not_pitched', label: 'Completed – Not Pitched' },
 ] as const
 
+// Outcomes where the closer is asked whether the person has been booked again.
+export const REBOOK_OUTCOMES: string[] = ['deposit', 'pitched_not_closed', 'no_show', 'cancelled', 'rescheduled', 'completed_not_pitched']
+
 export const OUTCOME_VALUES: string[] = OUTCOMES.map((o) => o.value)
 
 export function outcomeLabel(value: string | null) {
@@ -16,15 +20,10 @@ export function outcomeLabel(value: string | null) {
   return OUTCOMES.find((o) => o.value === value)?.label ?? value
 }
 
-// Outcomes where the call actually happened, so the closer can judge prospect quality.
+// Outcomes where the call actually happened.
 export const COMPLETED_OUTCOMES: string[] = [
-  'closed_won', 'pitched_not_closed', 'follow_up_scheduled', 'disqualified', 'completed_not_pitched',
+  'closed_won', 'deposit', 'pitched_not_closed', 'follow_up_scheduled', 'disqualified', 'completed_not_pitched',
 ]
 
-export const QUALITY = [
-  { value: 5, label: '5 – Ideal: qualified, ready, decision-maker' },
-  { value: 4, label: '4 – Good fit' },
-  { value: 3, label: '3 – Okay: some gaps' },
-  { value: 2, label: '2 – Weak: should not have been booked as is' },
-  { value: 1, label: '1 – Not a fit at all' },
-]
+// Outcomes that carry money collected on the call.
+export const CASH_OUTCOMES: string[] = ['closed_won', 'deposit']
