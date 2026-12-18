@@ -50,17 +50,17 @@ export async function addLead(formData: FormData) {
   redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : `Lead added: ${parsed.values!.name}.`))
 }
 
-// Ticks or unticks one of the two handoff checkboxes on a lead.
+// Ticks or unticks the handoff checkbox on a lead (handoff and WhatsApp group chat are one tick).
 export async function setLeadFlag(formData: FormData) {
   const role = leadRole(formData)
   const { supabase } = await requireRep(role, 'manager')
   const today = await getToday()
   const date = dateField(formData, 'date', today) ?? today
   const back = `${LEAD_HOME[role]}?date=${date}`
-  const flag = formData.get('flag') === 'handoff_in_drive' ? 'handoff_in_drive' : 'group_chat_done'
+  const value = formData.get('value') === 'true'
   const { error } = await supabase
     .from('leads')
-    .update({ [flag]: formData.get('value') === 'true' })
+    .update({ group_chat_done: value, handoff_in_drive: value })
     .eq('id', String(formData.get('lead_id')))
   if (error) redirect(withMsg(back, 'error', error.message))
   redirect(`${back}#sets`)

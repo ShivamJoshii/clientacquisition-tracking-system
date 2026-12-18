@@ -1,96 +1,229 @@
 import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
-import { getToday, requireRep } from '@/lib/auth'
-import { count, dateField, q } from '@/lib/form'
-import { isDate, prettyDate } from '@/lib/dates'
+import { getSettings, getToday, requireRep } from '@/lib/auth'
+import { dateField, q } from '@/lib/form'
+import { addDays, isDate, prettyDate } from '@/lib/dates'
+import { time } from '@/lib/format'
+import { prettyTime, readLead } from '@/lib/leads'
+import { readTriage, triageLabel } from '@/lib/triage'
+import { setLeadFlag } from '@/lib/actions'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
-import LeadSection from '@/components/LeadSection'
+import TriageForm from '@/components/TriageForm'
 import { appLink, notifyEod } from '@/lib/notify'
 
-const FIELDS = [
-  { name: 'calls_on_calendar', label: 'Calls on calendar' },
-  { name: 'calls_held', label: 'Calls held' },
-  { name: 'dq', label: 'DQ' },
-] as const
+const back = (date: string, p: Record<string, string> = {}) => redirect(`/triager?${q({ date, ...p })}`)
 
-async function save(formData: FormData) {
+// Logs one triage call. Pushed to Closer books the lead first (the same lead a setter adds),
+// so the closer sees it on My calls; the triage call then points at that lead.
+async function addTriage(formData: FormData) {
   'use server'
   const { supabase, rep } = await requireRep('triager')
   const today = await getToday()
-  const date = dateField(formData, 'date', today)
-  const v = Object.fromEntries(FIELDS.map((f) => [f.name, count(formData, f.name)]))
-  const back = (p: Record<string, string>) => redirect(`/triager?${q({ date: date ?? today, ...p })}`)
-  if (!date || Object.values(v).some((n) => n === null)) back({ error: 'Enter whole numbers in every field.' })
-  if (v.calls_held! > v.calls_on_calendar!) back({ error: 'Calls held cannot be more than calls on calendar.' })
-  if (v.dq! > v.calls_held!) back({ error: 'DQ cannot be more than calls held.' })
-  const { data: saved, error } = await supabase
-    .from('triager_eod')
-    .upsert({ rep_id: rep.id, report_date: date, ...v, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
-    .select('pushed_to_closer')
-    .maybeSingle()
-  if (!error)
-    await notifyEod({
-      role: 'triager', name: rep.name, date: date as string, ...v, no_shows: v.calls_on_calendar! - v.calls_held!,
-      pushed_to_closer: saved?.pushed_to_closer ?? 0, link: appLink(`/triager?date=${date}`),
-    })
-  back(error ? { error: error.message } : { ok: '1' })
+  const date = dateField(formData, 'date', today) ?? today
+  const parsed = readTriage(formData)
+  if (parsed.error) back(date, { error: parsed.error })
+  const v = parsed.values!
+  let lead_id: string | null = null
+  if (v.outcome === 'pushed') {
+    formData.set('lead_name', v.prospect_name)
+    const lead = readLead(formData, date)
+    if (lead.error) back(date, { error: lead.error })
+    const { data, error } = await supabase
+      .from('leads')
+      .insert({ ...lead.values!, booked_by: rep.id, booked_role: 'triager', booked_on: date })
+      .select('id')
+      .single()
+    if (error) back(date, { error: error.message })
+    lead_id = data!.id
+  }
+  const { error } = await supabase.from('triage_calls').insert({ ...v, triager_id: rep.id, report_date: date, lead_id })
+  if (error) {
+    // Do not leave a booked lead behind when the call itself could not be saved.
+    if (lead_id) await supabase.from('leads').delete().eq('id', lead_id)
+    back(date, { error: error.message })
+  }
+  back(date, { ok: `Saved: ${v.prospect_name}, ${triageLabel(v.outcome)}.` })
 }
 
-export default async function TriagerEOD({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
-  const sp = await searchParams
+// Removes a call logged by mistake. A pushed call goes by removing its lead (the call follows).
+async function removeTriage(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('triager', 'manager')
+  const today = await getToday()
+  const date = dateField(formData, 'date', today) ?? today
+  const id = String(formData.get('id'))
+  const { data: call } = await supabase.from('triage_calls').select('lead_id').eq('id', id).maybeSingle()
+  const { error } = call?.lead_id
+    ? await supabase.from('leads').delete().eq('id', call.lead_id)
+    : await supabase.from('triage_calls').delete().eq('id', id)
+  back(date, error ? { error: error.message } : { ok: 'Call removed.' })
+}
+
+async function setGhl(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('triager', 'manager')
+  const today = await getToday()
+  const date = dateField(formData, 'date', today) ?? today
+  const { error } = await supabase
+    .from('triage_calls')
+    .update({ ghl_updated: formData.get('value') === 'true' })
+    .eq('id', String(formData.get('id')))
+  back(date, error ? { error: error.message } : {})
+}
+
+// Confirms the day. The totals are counted from the calls, never typed.
+async function confirmEod(formData: FormData) {
+  'use server'
   const { supabase, rep } = await requireRep('triager')
   const today = await getToday()
-  const date = isDate(sp.date) && sp.date <= today ? sp.date : today
-  const { data: entry } = await supabase
+  const date = dateField(formData, 'date', today) ?? today
+  const { data: d } = await supabase.rpc('triage_day', { p_triager: rep.id, p_date: date }).single<Record<string, number>>()
+  const v = { calls_on_calendar: Number(d?.calls ?? 0), calls_held: Number(d?.held ?? 0), dq: Number(d?.dq ?? 0) }
+  const ghl_updated = Number(d?.ghl_missing ?? 0) === 0
+  const { data: saved, error } = await supabase
     .from('triager_eod')
-    .select('calls_on_calendar, calls_held, pushed_to_closer, dq')
-    .eq('rep_id', rep.id)
-    .eq('report_date', date)
+    .upsert({ rep_id: rep.id, report_date: date, ...v, ghl_updated, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
+    .select('pushed_to_closer')
     .maybeSingle()
+  if (error) back(date, { error: error.message })
+  await notifyEod({
+    role: 'triager', name: rep.name, date, ...v, no_shows: Number(d?.no_show ?? 0),
+    pushed_to_closer: saved?.pushed_to_closer ?? Number(d?.pushed ?? 0),
+    bad_fit: Number(d?.bad_fit ?? 0), nurture: Number(d?.nurture ?? 0),
+    ghl_updated: ghl_updated ? 'Yes' : 'Not yet', link: appLink(`/triager?date=${date}`),
+  })
+  back(date, { ok: 'EOD confirmed. Thanks!' })
+}
+
+type Call = {
+  id: string; prospect_name: string; outcome: string; ghl_updated: boolean | null; notes: string | null; submitted_at: string
+  source: { name: string } | null; setter: { name: string } | null; reason: { name: string } | null
+  lead: { id: string; call_date: string; call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null } | null
+}
+
+export default async function TriageCalls({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const sp = await searchParams
+  const { supabase, rep } = await requireRep('triager')
+  const [today, settings] = await Promise.all([getToday(), getSettings()])
+  const date = isDate(sp.date) && sp.date <= today ? sp.date : today
+  const [{ data: rows }, { data: entry }, { data: sources }, { data: setters }, { data: closers }, { data: reasons }] = await Promise.all([
+    supabase
+      .from('triage_calls')
+      .select('id, prospect_name, outcome, ghl_updated, notes, submitted_at, source:lead_sources(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name), ' +
+        'lead:leads(id, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name))')
+      .eq('triager_id', rep.id)
+      .eq('report_date', date)
+      .order('submitted_at'),
+    supabase.from('triager_eod').select('calls_on_calendar, calls_held, pushed_to_closer, dq, updated_at').eq('rep_id', rep.id).eq('report_date', date).maybeSingle(),
+    supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
+    supabase.from('reps').select('id, name').overlaps('roles', ['setter', 'dm_setter']).eq('active', true).order('name'),
+    supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
+    supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
+  ])
+  const calls = (rows ?? []) as unknown as Call[]
+  const n = (o: string) => calls.filter((c) => c.outcome === o).length
+  const ghlMissing = calls.filter((c) => !c.ghl_updated).length
+  // A day confirmed before call-by-call reporting has totals but no calls: show what was filed.
+  const legacy = entry && calls.length === 0 && entry.calls_on_calendar > 0
 
   return (
     <>
       <Nav rep={rep} active="/triager" />
       <main className="narrow">
-        <h1>Triager EOD</h1>
-        <p className="muted">
-          {prettyDate(date)} · {entry ? 'Already submitted. Saving again updates it.' : 'Not submitted yet.'}
-        </p>
-        <Flash ok={sp.ok === '1' ? `Saved for ${prettyDate(date)}.` : sp.ok} error={sp.error} />
+        <h1>My triage calls</h1>
+        <Flash ok={sp.ok} error={sp.error} />
         {date === today && <CleanupNote supabase={supabase} repId={rep.id} today={today} />}
-        <form action={save} className="card stack" key={date}>
-          <label>
-            Triager
-            <input value={rep.name} disabled />
-          </label>
+        <div className="card stack" id="triage-day">
           <Suspense>
-            <DatePicker value={date} max={today} />
+            <DatePicker value={date} max={today} label="Day" />
           </Suspense>
-          <input type="hidden" name="date" value={date} />
-          {FIELDS.map((f) => (
-            <label key={f.name}>
-              {f.label}
-              <input
-                name={f.name}
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step={1}
-                required
-                defaultValue={entry?.[f.name] ?? ''}
-              />
-            </label>
-          ))}
-          <p className="muted small">
-            No-shows are worked out for you: calls on calendar minus calls held. Pushed to a closer is counted from the
-            leads you add below.
-          </p>
-          <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
-        </form>
-        <LeadSection supabase={supabase} repId={rep.id} role="triager" date={date} />
+          {legacy ? (
+            <p className="muted">
+              Filed as totals for {prettyDate(date)}: {entry.calls_on_calendar} on calendar, {entry.calls_held} held,{' '}
+              {entry.pushed_to_closer} pushed to a closer, {entry.dq} DQ.
+            </p>
+          ) : calls.length === 0 ? (
+            <p className="muted">No triage calls logged for {prettyDate(date)} yet. Add each call below, right after it happens.</p>
+          ) : (
+            <>
+              <p className="small muted" data-triage-totals={`${calls.length}/${calls.length - n('no_show')}`}>
+                {calls.length} {calls.length === 1 ? 'call' : 'calls'} · {calls.length - n('no_show')} held · {n('pushed')} pushed to a closer · {n('dq')} DQ ·{' '}
+                {n('bad_fit')} bad fit · {n('no_show')} no show · {n('nurture')} nurture
+              </p>
+              <ul className="calls leads">
+                {calls.map((c) => (
+                  <li key={c.id} data-triage={c.prospect_name}>
+                    <div className="lead">
+                      <strong>{c.prospect_name}</strong>
+                      <span className={`tag triage-${c.outcome}`}>{triageLabel(c.outcome)}</span>
+                      <span className="small muted">
+                        Source: {c.source?.name ?? 'Other'}
+                        {c.setter && ` · Booked by ${c.setter.name}`}
+                        {c.reason && ` · ${c.reason.name}`}
+                        {c.lead && ` · With ${c.lead.closer?.name ?? 'a closer'} on ${prettyDate(c.lead.call_date)}${c.lead.call_time ? `, ${prettyTime(c.lead.call_time)}` : ''}`}
+                        {' · '}{time(c.submitted_at, settings.time_zone)}
+                      </span>
+                      {c.notes && <span className="small muted">{c.notes}</span>}
+                      <form action={removeTriage}>
+                        <input type="hidden" name="id" value={c.id} />
+                        <input type="hidden" name="date" value={date} />
+                        <button className="link small" aria-label={`Remove ${c.prospect_name}`}>Remove</button>
+                      </form>
+                    </div>
+                    <div className="lead-flags">
+                      <form action={setGhl}>
+                        <input type="hidden" name="id" value={c.id} />
+                        <input type="hidden" name="date" value={date} />
+                        <input type="hidden" name="value" value={String(!c.ghl_updated)} />
+                        <button className={`flag ${c.ghl_updated ? 'on' : ''}`} role="checkbox" aria-checked={!!c.ghl_updated} data-flag="ghl_updated">
+                          <span className="box" aria-hidden="true">{c.ghl_updated ? '✓' : ''}</span>
+                          Disposition updated in GHL
+                        </button>
+                      </form>
+                      {c.lead && (
+                        <form action={setLeadFlag}>
+                          <input type="hidden" name="lead_id" value={c.lead.id} />
+                          <input type="hidden" name="role" value="triager" />
+                          <input type="hidden" name="date" value={date} />
+                          <input type="hidden" name="value" value={String(!(c.lead.group_chat_done && c.lead.handoff_in_drive))} />
+                          <button className={`flag ${c.lead.group_chat_done && c.lead.handoff_in_drive ? 'on' : ''}`} role="checkbox"
+                            aria-checked={c.lead.group_chat_done && c.lead.handoff_in_drive} data-flag="handoff_done">
+                            <span className="box" aria-hidden="true">{c.lead.group_chat_done && c.lead.handoff_in_drive ? '✓' : ''}</span>
+                            Handoff done and WhatsApp group chat created
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {entry ? (
+            <p className="flash ok">
+              EOD confirmed for {prettyDate(date)} at {time(entry.updated_at, settings.time_zone)}. Calls you add or remove after this update it.
+            </p>
+          ) : (
+            <form action={confirmEod}>
+              <input type="hidden" name="date" value={date} />
+              {ghlMissing > 0 && (
+                <p className="muted small">{ghlMissing} of these {ghlMissing === 1 ? 'is' : 'are'} not updated in GHL yet. Tick each one once it is.</p>
+              )}
+              <button className="secondary">
+                Confirm EOD for {prettyDate(date)}
+                {calls.length === 0 && ' (no calls today)'}
+              </button>
+            </form>
+          )}
+        </div>
+
+        <h2>Add a triage call</h2>
+        <p className="muted small">One entry per call, right after it happens. Your totals for the day are counted from these.</p>
+        <TriageForm action={addTriage} date={date} maxDate={addDays(date, 365)} sources={sources ?? []} setters={setters ?? []}
+          closers={closers ?? []} reasons={reasons ?? []} key={`${date}-${calls.length}`} />
       </main>
     </>
   )

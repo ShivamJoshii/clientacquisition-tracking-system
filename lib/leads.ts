@@ -32,8 +32,8 @@ export function readLead(formData: FormData, bookedOn: string) {
   return {
     values: {
       name, closer_id, call_date, call_time, source_id,
-      group_chat_done: formData.get('group_chat_done') === 'on',
-      handoff_in_drive: formData.get('handoff_in_drive') === 'on',
+      group_chat_done: formData.get('handoff_done') === 'on',
+      handoff_in_drive: formData.get('handoff_done') === 'on',
     },
   }
 }

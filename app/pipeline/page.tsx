@@ -152,7 +152,7 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
                           <button className="flag" data-act="communicating">Communicating</button>
                         </form>
                         <details>
-                          <summary className="flag">Rebook</summary>
+                          <summary className="flag">Rebooked</summary>
                           <form action={rebookLead} className="stack">
                             <Hidden r={r} back={backTo} />
                             <label>
@@ -170,26 +170,28 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
                           </form>
                         </details>
                         <details>
-                          <summary className="flag">Lost / DQ</summary>
-                          <div className="stack">
-                            <form action={closeLead}>
-                              <Hidden r={r} back={backTo} />
-                              <input type="hidden" name="stage" value="lost" />
-                              <button className="small-btn secondary" data-act="lost">Mark lost</button>
-                            </form>
-                            <form action={closeLead} className="stack">
-                              <Hidden r={r} back={backTo} />
-                              <input type="hidden" name="stage" value="dq" />
-                              <label>
-                                DQ reason
-                                <select name="dq_reason_id" required defaultValue="">
-                                  <option value="" disabled>Why are they not a fit?</option>
-                                  {(reasons ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                                </select>
-                              </label>
-                              <button className="small-btn secondary" data-act="dq">Mark DQ</button>
-                            </form>
-                          </div>
+                          <summary className="flag">Lost</summary>
+                          <form action={closeLead} className="stack">
+                            <Hidden r={r} back={backTo} />
+                            <input type="hidden" name="stage" value="lost" />
+                            <p className="muted small">A fit, but not going ahead. This takes the lead out of the pipeline.</p>
+                            <button className="small-btn secondary" data-act="lost">Mark lost</button>
+                          </form>
+                        </details>
+                        <details>
+                          <summary className="flag">DQ</summary>
+                          <form action={closeLead} className="stack">
+                            <Hidden r={r} back={backTo} />
+                            <input type="hidden" name="stage" value="dq" />
+                            <label>
+                              DQ reason
+                              <select name="dq_reason_id" required defaultValue="">
+                                <option value="" disabled>Why are they not a fit?</option>
+                                {(reasons ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                              </select>
+                            </label>
+                            <button className="small-btn secondary" data-act="dq">Mark DQ</button>
+                          </form>
                         </details>
                         {manager && (
                           <details>

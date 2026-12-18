@@ -47,7 +47,7 @@ export default async function EditCall({
   const { supabase, rep } = await requireRep('closer')
   const { data: call } = await supabase
     .from('closer_calls')
-    .select('id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, notes, dq_reason_id, next_call_date, lead_id, follow_up_of, source_id')
+    .select('id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, notes, dq_reason_id, next_call_date, lead_id, follow_up_of, source_id, ghl_updated')
     .eq('id', id)
     .maybeSingle()
   if (!call) notFound()
@@ -80,8 +80,7 @@ export default async function EditCall({
               <div><dt>Booked</dt><dd>{prettyDate(info.booked_on)}</dd></div>
             </dl>
             <p className="lead-flags">
-              <span className={`tag ${info.group_chat_done ? 'submitted' : 'pending'}`}>Group chat and resources: {info.group_chat_done ? 'done' : 'not yet'}</span>{' '}
-              <span className={`tag ${info.handoff_in_drive ? 'submitted' : 'pending'}`}>Handoff in Drive: {info.handoff_in_drive ? 'done' : 'not yet'}</span>
+              <span className={`tag ${info.group_chat_done && info.handoff_in_drive ? 'submitted' : 'pending'}`}>Handoff and WhatsApp group chat: {info.group_chat_done && info.handoff_in_drive ? 'done' : 'not yet'}</span>
             </p>
             {info.notes && <p><span className="muted">Notes:</span> {info.notes}</p>}
           </div>

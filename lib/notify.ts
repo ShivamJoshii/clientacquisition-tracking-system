@@ -39,6 +39,7 @@ type CallValues = {
   notes: string | null
   dq_reason_id: string | null
   next_call_date: string | null
+  ghl_updated?: boolean | null
 }
 
 /** The #eoc payload for a call that has an outcome: labels, not database values, and the DQ reason by name. */
@@ -63,6 +64,7 @@ export async function eocBody(
     cash: v.cash_collected === null ? undefined : v.cash_collected.toLocaleString('en-US'),
     follow_up_date: v.next_call_date,
     reason,
+    ghl_updated: v.ghl_updated == null ? undefined : v.ghl_updated ? 'Yes' : 'Not yet',
     notes: v.notes,
     link: appLink(callId ? `/calls/${callId}` : `/calls?date=${date}`),
   }

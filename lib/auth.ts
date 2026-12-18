@@ -15,7 +15,7 @@ export const SCREENS: { role: Role; href: string; label: string }[] = [
   { role: 'closer', href: '/calls', label: 'My calls' },
   { role: 'setter', href: '/setter', label: 'Setter EOD' },
   { role: 'dm_setter', href: '/dm', label: 'DM setter EOD' },
-  { role: 'triager', href: '/triager', label: 'Triager EOD' },
+  { role: 'triager', href: '/triager', label: 'Triage calls' },
 ]
 export const PERFORMANCE = { href: '/performance', label: 'Performance' }
 export const PIPELINE = { href: '/pipeline', label: 'Pipeline' }

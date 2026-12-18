@@ -825,4 +825,69 @@ reset role;
 select assert_eq('A DM setter can save notes on an EOD',
   (select notes from dm_setter_eod e join reps r on r.id = e.rep_id where r.email = 'dana@example.com' and report_date = team_today() - 1), 'Lots of price questions today');
 
+-- Triage calls: triagers report call by call
+select login('tia@example.com');
+set role authenticated;
+select expect_error('A DQ triage call needs a reason',
+  $$insert into triage_calls (triager_id, report_date, prospect_name, source_id, outcome) select current_rep_id(), team_today() - 1, 'X', (select id from lead_sources limit 1), 'dq'$$);
+select expect_error('Pushed to Closer needs the booked lead',
+  $$insert into triage_calls (triager_id, report_date, prospect_name, source_id, outcome) select current_rep_id(), team_today() - 1, 'X', (select id from lead_sources limit 1), 'pushed'$$);
+select expect_error('A triage call needs a source',
+  $$insert into triage_calls (triager_id, report_date, prospect_name, outcome) select current_rep_id(), team_today() - 1, 'X', 'bad_fit'$$);
+select expect_error('Only the five outcomes are allowed',
+  $$insert into triage_calls (triager_id, report_date, prospect_name, source_id, outcome) select current_rep_id(), team_today() - 1, 'X', (select id from lead_sources limit 1), 'maybe'$$);
+insert into triage_calls (triager_id, report_date, prospect_name, source_id, setter_id, outcome, dq_reason_id, ghl_updated)
+select current_rep_id(), team_today() - 1, v.n, (select id from lead_sources order by name limit 1),
+       case when v.s then (select id from reps where email = 'sam@example.com') end, v.o,
+       case when v.o = 'dq' then (select id from dq_reasons order by name limit 1) end, v.g
+from (values ('Tess Noshow', true, 'no_show', true), ('Theo Noshow', false, 'no_show', true), ('Nell Nurture', true, 'nurture', false),
+             ('Dirk Dq', false, 'dq', true), ('Bea Badfit', false, 'bad_fit', true)) v(n, s, o, g);
+insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Pia Pushed', '11:00', current_rep_id(), 'triager', id, team_today() - 1, team_today() from reps where email = 'cara@example.com';
+insert into triage_calls (triager_id, report_date, prospect_name, source_id, outcome, lead_id, ghl_updated)
+select current_rep_id(), team_today() - 1, 'Pia Pushed', (select id from lead_sources order by name limit 1), 'pushed', (select id from leads where name = 'Pia Pushed'), true;
+reset role;
+select assert_eq('A triage no-show goes back to the setter who booked it', stage_of('Tess Noshow'), 'rebook/Sam Setter');
+select assert_eq('with the response window running',
+  (select due_at > now() + interval '71 hours' and due_at <= now() + interval '72 hours' from pipeline where name = 'Tess Noshow'), true);
+select assert_eq('A triage no-show with nobody named stays with the triager', stage_of('Theo Noshow'), 'rebook/Tia Triager');
+select assert_eq('Nurture stays with the triager', stage_of('Nell Nurture'), 'rebook/Tia Triager');
+select assert_eq('with no clock running', (select due_at is null and last_contact_at is not null from pipeline where name = 'Nell Nurture'), true);
+select assert_eq('DQ and Bad Fit open nothing to chase', (select count(*) from pipeline where name in ('Dirk Dq', 'Bea Badfit')), 0::bigint);
+select assert_eq('Pushed to Closer is the booked lead, with the closer', stage_of('Pia Pushed'), 'booked/Cara Closer');
+select assert_eq('The move is on the handoff log',
+  (select reason from pipeline_moves m join pipeline p on p.id = m.pipeline_id where p.name = 'Tess Noshow'), 'No-show on a triage call with Tia Triager');
+select login('tia@example.com');
+set role authenticated;
+select assert_eq('The day is counted from the calls: calls/held/pushed/dq/bad fit/no show/nurture/GHL missing',
+  (select calls || '/' || held || '/' || pushed || '/' || dq || '/' || bad_fit || '/' || no_show || '/' || nurture || '/' || ghl_missing
+   from triage_day(current_rep_id(), team_today() - 1)), '6/4/1/1/1/2/1/1');
+insert into triager_eod (rep_id, report_date, calls_on_calendar, calls_held, dq, ghl_updated)
+select current_rep_id(), team_today() - 1, d.calls, d.held, d.dq, d.ghl_missing = 0 from triage_day(current_rep_id(), team_today() - 1) d
+on conflict (rep_id, report_date) do update set calls_on_calendar = excluded.calls_on_calendar, calls_held = excluded.calls_held, dq = excluded.dq, ghl_updated = excluded.ghl_updated;
+select assert_eq('Confirm EOD saves the counted totals',
+  (select calls_on_calendar || '/' || calls_held || '/' || pushed_to_closer || '/' || dq || '/' || ghl_updated from triager_eod where rep_id = current_rep_id() and report_date = team_today() - 1), '6/4/1/1/false');
+update triage_calls set ghl_updated = true where prospect_name = 'Nell Nurture';
+select assert_eq('Ticking the last GHL box updates the confirmed EOD',
+  (select ghl_updated from triager_eod where rep_id = current_rep_id() and report_date = team_today() - 1), true);
+delete from triage_calls where prospect_name = 'Theo Noshow';
+select assert_eq('Removing a call updates the confirmed EOD',
+  (select calls_on_calendar || '/' || calls_held from triager_eod where rep_id = current_rep_id() and report_date = team_today() - 1), '5/4');
+reset role;
+select assert_eq('and takes its untouched pipeline entry with it', (select count(*) from pipeline where name = 'Theo Noshow'), 0::bigint);
+select login('sam@example.com');
+set role authenticated;
+select assert_eq('A setter does not see triage calls', (select count(*) from triage_calls), 0::bigint);
+select expect_error('A setter cannot log a triage call',
+  $$insert into triage_calls (triager_id, report_date, prospect_name, source_id, outcome) select current_rep_id(), team_today(), 'X', (select id from lead_sources limit 1), 'bad_fit'$$);
+reset role;
+select login('maya@example.com');
+set role authenticated;
+select assert_eq('A manager sees every triage call', (select count(*) from triage_calls), 5::bigint);
+select assert_eq('The dashboard reads the confirmed day',
+  (select calls_on_calendar || '/' || calls_held || '/' || dqs from dash_triagers(team_today() - 1, team_today() - 1) where triager_name = 'Tia Triager'), '5/4/1');
+reset role;
+delete from leads where name = 'Pia Pushed';
+select assert_eq('Removing the booked lead removes its triage call', (select count(*) from triage_calls where prospect_name = 'Pia Pushed'), 0::bigint);
+
 \echo 'All acceptance tests passed.'

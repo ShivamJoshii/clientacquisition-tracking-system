@@ -19,6 +19,7 @@ type Props = {
     setter_id: string | null
     triager_id: string | null
     outcome: string | null
+    ghl_updated?: boolean | null
     cash_collected: number | null
     notes: string | null
     dq_reason_id?: string | null
@@ -148,6 +149,17 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
           {outcome === 'deposit' ? 'Deposit collected ($)' : 'Cash collected ($)'}
           <input name="cash_collected" type="number" inputMode="decimal" min={0} step="0.01" required
             defaultValue={call?.cash_collected ?? ''} />
+        </label>
+      )}
+      {outcome !== '' && (
+        <label>
+          Did you update the disposition in GHL?
+          <select name="ghl_updated" defaultValue={call?.outcome && call.ghl_updated != null ? (call.ghl_updated ? 'yes' : 'no') : ''} required>
+            <option value="" disabled>Pick yes or not yet</option>
+            <option value="yes">Yes, GHL is updated</option>
+            <option value="no">Not yet</option>
+          </select>
+          <span className="small muted">After every call, mark what happened in GHL too.</span>
         </label>
       )}
       <label>
