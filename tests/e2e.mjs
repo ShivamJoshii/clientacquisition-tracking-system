@@ -169,6 +169,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
       const day = new Date((await page.inputValue('#add-triage input[name=call_date]')) + 'T12:00:00Z'); day.setUTCDate(day.getUTCDate() + 1)
       await page.fill('#add-triage input[name=call_date]', day.toISOString().slice(0, 10)) }
     if (outcome === 'dq') await page.selectOption('#add-triage select[name=dq_reason_id]', { index: 1 })
+    if (outcome === 'downsell') await page.fill('#add-triage input[name=follow_up_date]', await page.getAttribute('#add-triage input[name=follow_up_date]', 'min'))
     if (ghl) await page.selectOption('#add-triage select[name=ghl_updated]', ghl)
     await page.click('#add-triage button:has-text("Save call")')
   }
@@ -180,9 +181,11 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await triage('Nick Noshow', 'no_show', { setter: 'Sam Setter', ghl: 'no', source: 'Meta ads' }); await page.waitForURL(/ok=Saved%3A\+Nick/)
   await triage('Nora Nurture', 'nurture'); await page.waitForURL(/ok=Saved%3A\+Nora/)
   await triage('Bob Badfit', 'bad_fit'); await page.waitForURL(/ok=Saved%3A\+Bob/)
+  await triage('Dora Downsell', 'downsell'); await page.waitForURL(/ok=Saved%3A\+Dora/)
+  ok((await page.locator('li[data-triage="Dora Downsell"]').textContent()).includes('Pushed to Downsell') && (await page.locator('li[data-triage="Dora Downsell"]').textContent()).includes('Downsell call on'), 'Pushed to Downsell is saved with the date of the downsell call')
   await triage('Mia Mistake', 'no_show'); await page.waitForURL(/ok=Saved%3A\+Mia/)
   await Promise.all([page.waitForURL(/ok=Call\+removed/), page.click('button[aria-label="Remove Mia Mistake"]')])
-  ok(await page.locator('li[data-triage]').count() === 5 && await page.locator('[data-triage-totals="5/4"]').count() === 1, 'The day shows 5 calls, 4 held, counted from the calls')
+  ok(await page.locator('li[data-triage]').count() === 6 && await page.locator('[data-triage-totals="6/5"]').count() === 1, 'The day shows 6 calls, 5 held, counted from the calls')
   const tina = page.locator('li[data-triage="Tina Pushed"]')
   ok((await tina.textContent()).includes('Pushed to Closer') && (await tina.textContent()).includes('Cole Closer') && (await tina.textContent()).includes('3:00 PM') && await tina.locator('[data-flag=handoff_done][aria-checked=false]').count() === 1,
     'A call pushed to a closer shows the closer, the time and the handoff checkbox')
@@ -224,12 +227,12 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok(await cell('Cara Closer', 'Pitch-to-close') === '50.0%', 'Closers tab: pitch-to-close 50%')
   await page.goto(`${BASE}/dashboard?range=today&tab=triagers`); await shot(page, '13-dashboard-triagers')
   ok(await page.locator('#ghl-check[data-not-updated="1"]').count() === 1 && (await page.locator('#ghl-check').textContent()).includes('Nick Noshow'), 'Managers see the triage call that is not updated in GHL yet')
-  ok(await cell('Tia Triager', 'Held') === '4' && await cell('Tia Triager', 'Show rate') === '80.0%' && await cell('Tia Triager', 'Pushed') === '1', 'Triagers tab: 4 held, 80% show rate, 1 pushed, counted from the calls')
+  ok(await cell('Tia Triager', 'Held') === '5' && await cell('Tia Triager', 'Show rate') === '83.3%' && await cell('Tia Triager', 'Pushed') === '1', 'Triagers tab: 5 held, 83% show rate, 1 pushed, counted from the calls')
   const byTriager = page.locator('#triage-by-triager tr[data-row="Tia Triager"]')
-  ok(await page.locator('#triage-calls[data-calls="5"]').count() === 1 && (await byTriager.locator('td[data-outcome]').allTextContents()).join('/') === '1/1/1/1/1', 'Triagers tab: every outcome is counted per triager')
-  ok((await page.locator('#triage-by-source tr[data-row="Webinar"] td[data-outcome]').allTextContents()).join('/') === '1/1/1/0/1' && (await page.locator('#triage-by-source tr[data-row="Meta ads"] td[data-outcome=no_show]').textContent()) === '1', 'Triagers tab: triage outcomes are broken down by source')
+  ok(await page.locator('#triage-calls[data-calls="6"]').count() === 1 && (await byTriager.locator('td[data-outcome]').allTextContents()).join('/') === '1/1/1/1/1/1', 'Triagers tab: every outcome is counted per triager')
+  ok((await page.locator('#triage-by-source tr[data-row="Webinar"] td[data-outcome]').allTextContents()).join('/') === '1/1/1/1/0/1' && (await page.locator('#triage-by-source tr[data-row="Meta ads"] td[data-outcome=no_show]').textContent()) === '1', 'Triagers tab: triage outcomes are broken down by source')
   await page.goto(`${BASE}/leads`)
-  ok(await page.locator('tr[data-triage-lead]').count() === 4 && (await page.locator('tr[data-triage-lead="Nora Nurture"]').textContent()).includes('Nurture') && await page.locator('tbody tr:has-text("Tina Pushed")').count() === 1,
+  ok(await page.locator('tr[data-triage-lead]').count() === 5 && (await page.locator('tr[data-triage-lead="Nora Nurture"]').textContent()).includes('Nurture') && await page.locator('tbody tr:has-text("Tina Pushed")').count() === 1,
     'Every triage call is on the Leads page: the pushed one as a booked lead, the rest with their outcome')
   await page.goto(`${BASE}/dashboard?range=today&tab=triagers`)
   ok(await cell('Tia Triager', 'Calls') === '2' && await cell('Tia Triager', 'Closes') === '1', 'Triagers tab: 2 prospects sent to closers, 1 closed')

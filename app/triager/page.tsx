@@ -83,6 +83,8 @@ async function confirmEod(formData: FormData) {
   const { data: d } = await supabase.rpc('triage_day', { p_triager: rep.id, p_date: date }).single<Record<string, number>>()
   const v = { calls_on_calendar: Number(d?.calls ?? 0), calls_held: Number(d?.held ?? 0), dq: Number(d?.dq ?? 0) }
   const ghl_updated = Number(d?.ghl_missing ?? 0) === 0
+  const { count: downsell } = await supabase.from('triage_calls').select('id', { count: 'exact', head: true })
+    .eq('triager_id', rep.id).eq('report_date', date).eq('outcome', 'downsell')
   const { data: saved, error } = await supabase
     .from('triager_eod')
     .upsert({ rep_id: rep.id, report_date: date, ...v, ghl_updated, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
@@ -92,14 +94,14 @@ async function confirmEod(formData: FormData) {
   await notifyEod({
     role: 'triager', name: rep.name, date, ...v, no_shows: Number(d?.no_show ?? 0),
     pushed_to_closer: saved?.pushed_to_closer ?? Number(d?.pushed ?? 0),
-    bad_fit: Number(d?.bad_fit ?? 0), nurture: Number(d?.nurture ?? 0),
+    downsell: downsell ?? 0, bad_fit: Number(d?.bad_fit ?? 0), nurture: Number(d?.nurture ?? 0),
     ghl_updated: ghl_updated ? 'Yes' : 'Not yet', link: appLink(`/triager?date=${date}`),
   })
   back(date, { ok: 'EOD confirmed. Thanks!' })
 }
 
 type Call = {
-  id: string; prospect_name: string; outcome: string; ghl_updated: boolean | null; notes: string | null; submitted_at: string
+  id: string; prospect_name: string; outcome: string; follow_up_date: string | null; ghl_updated: boolean | null; notes: string | null; submitted_at: string
   source: { name: string } | null; setter: { name: string } | null; reason: { name: string } | null
   lead: { id: string; call_date: string; call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null } | null
 }
@@ -112,7 +114,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
   const [{ data: rows }, { data: entry }, { data: sources }, { data: setters }, { data: closers }, { data: reasons }] = await Promise.all([
     supabase
       .from('triage_calls')
-      .select('id, prospect_name, outcome, ghl_updated, notes, submitted_at, source:lead_sources(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name), ' +
+      .select('id, prospect_name, outcome, follow_up_date, ghl_updated, notes, submitted_at, source:lead_sources(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name), ' +
         'lead:leads(id, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name))')
       .eq('triager_id', rep.id)
       .eq('report_date', date)
@@ -150,7 +152,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
           ) : (
             <>
               <p className="small muted" data-triage-totals={`${calls.length}/${calls.length - n('no_show')}`}>
-                {calls.length} {calls.length === 1 ? 'call' : 'calls'} · {calls.length - n('no_show')} held · {n('pushed')} pushed to a closer · {n('dq')} DQ ·{' '}
+                {calls.length} {calls.length === 1 ? 'call' : 'calls'} · {calls.length - n('no_show')} held · {n('pushed')} pushed to a closer · {n('downsell')} pushed to downsell · {n('dq')} DQ ·{' '}
                 {n('bad_fit')} bad fit · {n('no_show')} no show · {n('nurture')} nurture
               </p>
               <ul className="calls leads">
@@ -163,6 +165,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
                         Source: {c.source?.name ?? 'Other'}
                         {c.setter && ` · Booked by ${c.setter.name}`}
                         {c.reason && ` · ${c.reason.name}`}
+                        {c.follow_up_date && ` · Downsell call on ${prettyDate(c.follow_up_date)}`}
                         {c.lead && ` · With ${c.lead.closer?.name ?? 'a closer'} on ${prettyDate(c.lead.call_date)}${c.lead.call_time ? `, ${prettyTime(c.lead.call_time)}` : ''}`}
                         {' · '}{time(c.submitted_at, settings.time_zone)}
                       </span>
