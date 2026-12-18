@@ -1,6 +1,7 @@
 // What a triage call can end in. Kept separate from the closer's outcomes.
 export const TRIAGE_OUTCOMES = [
   { value: 'pushed', label: 'Pushed to Closer' },
+  { value: 'downsell', label: 'Pushed to Downsell' },
   { value: 'dq', label: 'DQ' },
   { value: 'bad_fit', label: 'Bad Fit' },
   { value: 'no_show', label: 'No Show' },
@@ -22,12 +23,13 @@ export function readTriage(formData: FormData) {
   if (!TRIAGE_VALUES.includes(outcome)) return { error: 'Pick what happened on the call.' }
   const dq_reason_id = outcome === 'dq' ? text('dq_reason_id') || null : null
   if (outcome === 'dq' && !dq_reason_id) return { error: 'Pick the reason this lead was disqualified.' }
+  const follow_up_date = outcome === 'downsell' ? text('follow_up_date') || null : null
+  if (outcome === 'downsell' && !/^\d{4}-\d{2}-\d{2}$/.test(follow_up_date ?? '')) return { error: 'Pick the date of the downsell call.' }
   const g = text('ghl_updated')
   if (g !== 'yes' && g !== 'no') return { error: 'Say whether you updated the disposition in GHL.' }
   return {
     values: {
-      prospect_name, source_id, outcome, dq_reason_id,
-      setter_id: text('setter_id') || null,
+      prospect_name, source_id, outcome, dq_reason_id, follow_up_date,
       ghl_updated: g === 'yes',
       notes: text('notes') || null,
     },

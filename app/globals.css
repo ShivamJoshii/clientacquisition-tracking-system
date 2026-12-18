@@ -424,4 +424,4 @@ td.eod-note { max-width: 28rem; }
 /* Triage call outcomes */
 .tag.triage-pushed { background: var(--ok-bg); color: var(--ok); }
 .tag.triage-dq, .tag.triage-bad_fit, .tag.triage-no_show { background: var(--err-bg); color: var(--err); }
-.tag.triage-nurture { background: var(--warn-bg); color: var(--warn); }
+.tag.triage-nurture, .tag.triage-downsell { background: var(--warn-bg); color: var(--warn); }

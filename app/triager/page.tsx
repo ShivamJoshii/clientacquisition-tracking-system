@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { getSettings, getToday, requireRep } from '@/lib/auth'
 import { dateField, q } from '@/lib/form'
 import { addDays, isDate, prettyDate } from '@/lib/dates'
-import { time } from '@/lib/format'
+import { money, time } from '@/lib/format'
 import { prettyTime, readLead } from '@/lib/leads'
 import { readTriage, triageLabel } from '@/lib/triage'
 import { setLeadFlag } from '@/lib/actions'
@@ -74,6 +74,28 @@ async function setGhl(formData: FormData) {
   back(date, error ? { error: error.message } : {})
 }
 
+// What happened on a downsell call: closed or not, the cash collected and notes.
+async function saveDownsell(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('triager', 'manager')
+  const today = await getToday()
+  const date = dateField(formData, 'date', today) ?? today
+  const result = String(formData.get('downsell_result') ?? '')
+  const cashRaw = String(formData.get('downsell_cash') ?? '').trim()
+  if (result !== 'closed' && result !== 'not_closed') back(date, { error: 'Pick what happened on the downsell call.' })
+  if (result === 'closed' && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) back(date, { error: 'Enter the cash collected on the downsell.' })
+  if (cashRaw && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) back(date, { error: 'Cash collected must be a number.' })
+  const { error } = await supabase
+    .from('triage_calls')
+    .update({
+      downsell_result: result, downsell_cash: cashRaw ? Number(cashRaw) : result === 'closed' ? 0 : null,
+      downsell_notes: String(formData.get('downsell_notes') ?? '').trim() || null, downsell_at: new Date().toISOString(),
+    })
+    .eq('id', String(formData.get('id')))
+    .eq('outcome', 'downsell')
+  back(date, error ? { error: error.message } : { ok: 'Downsell result saved.' })
+}
+
 // Confirms the day. The totals are counted from the calls, never typed.
 async function confirmEod(formData: FormData) {
   'use server'
@@ -83,6 +105,8 @@ async function confirmEod(formData: FormData) {
   const { data: d } = await supabase.rpc('triage_day', { p_triager: rep.id, p_date: date }).single<Record<string, number>>()
   const v = { calls_on_calendar: Number(d?.calls ?? 0), calls_held: Number(d?.held ?? 0), dq: Number(d?.dq ?? 0) }
   const ghl_updated = Number(d?.ghl_missing ?? 0) === 0
+  const { count: downsell } = await supabase.from('triage_calls').select('id', { count: 'exact', head: true })
+    .eq('triager_id', rep.id).eq('report_date', date).eq('outcome', 'downsell')
   const { data: saved, error } = await supabase
     .from('triager_eod')
     .upsert({ rep_id: rep.id, report_date: date, ...v, ghl_updated, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
@@ -92,14 +116,14 @@ async function confirmEod(formData: FormData) {
   await notifyEod({
     role: 'triager', name: rep.name, date, ...v, no_shows: Number(d?.no_show ?? 0),
     pushed_to_closer: saved?.pushed_to_closer ?? Number(d?.pushed ?? 0),
-    bad_fit: Number(d?.bad_fit ?? 0), nurture: Number(d?.nurture ?? 0),
+    downsell: downsell ?? 0, bad_fit: Number(d?.bad_fit ?? 0), nurture: Number(d?.nurture ?? 0),
     ghl_updated: ghl_updated ? 'Yes' : 'Not yet', link: appLink(`/triager?date=${date}`),
   })
   back(date, { ok: 'EOD confirmed. Thanks!' })
 }
 
 type Call = {
-  id: string; prospect_name: string; outcome: string; ghl_updated: boolean | null; notes: string | null; submitted_at: string
+  id: string; prospect_name: string; outcome: string; follow_up_date: string | null; ghl_updated: boolean | null; notes: string | null; submitted_at: string
   source: { name: string } | null; setter: { name: string } | null; reason: { name: string } | null
   lead: { id: string; call_date: string; call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null } | null
 }
@@ -109,20 +133,29 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
   const { supabase, rep } = await requireRep('triager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
-  const [{ data: rows }, { data: entry }, { data: sources }, { data: setters }, { data: closers }, { data: reasons }] = await Promise.all([
+  const [{ data: rows }, { data: entry }, { data: sources }, { data: closers }, { data: reasons }] = await Promise.all([
     supabase
       .from('triage_calls')
-      .select('id, prospect_name, outcome, ghl_updated, notes, submitted_at, source:lead_sources(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name), ' +
+      .select('id, prospect_name, outcome, follow_up_date, ghl_updated, notes, submitted_at, source:lead_sources(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name), ' +
         'lead:leads(id, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name))')
       .eq('triager_id', rep.id)
       .eq('report_date', date)
       .order('submitted_at'),
     supabase.from('triager_eod').select('calls_on_calendar, calls_held, pushed_to_closer, dq, updated_at').eq('rep_id', rep.id).eq('report_date', date).maybeSingle(),
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
-    supabase.from('reps').select('id, name').overlaps('roles', ['setter', 'dm_setter']).eq('active', true).order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
   ])
+  // Downsell calls this triager booked: the ones still waiting for a result, plus recent results.
+  const { data: ds } = await supabase
+    .from('triage_calls')
+    .select('id, prospect_name, report_date, follow_up_date, downsell_result, downsell_cash, downsell_notes, downsell_at')
+    .eq('triager_id', rep.id).eq('outcome', 'downsell')
+    .or(`downsell_result.is.null,follow_up_date.gte.${addDays(today, -14)}`)
+    .order('follow_up_date')
+  type Downsell = { id: string; prospect_name: string; report_date: string; follow_up_date: string; downsell_result: string | null; downsell_cash: number | null; downsell_notes: string | null }
+  const downsells = (ds ?? []) as Downsell[]
+  const waiting = downsells.filter((d) => !d.downsell_result)
   const calls = (rows ?? []) as unknown as Call[]
   const n = (o: string) => calls.filter((c) => c.outcome === o).length
   const ghlMissing = calls.filter((c) => !c.ghl_updated).length
@@ -150,7 +183,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
           ) : (
             <>
               <p className="small muted" data-triage-totals={`${calls.length}/${calls.length - n('no_show')}`}>
-                {calls.length} {calls.length === 1 ? 'call' : 'calls'} · {calls.length - n('no_show')} held · {n('pushed')} pushed to a closer · {n('dq')} DQ ·{' '}
+                {calls.length} {calls.length === 1 ? 'call' : 'calls'} · {calls.length - n('no_show')} held · {n('pushed')} pushed to a closer · {n('downsell')} pushed to downsell · {n('dq')} DQ ·{' '}
                 {n('bad_fit')} bad fit · {n('no_show')} no show · {n('nurture')} nurture
               </p>
               <ul className="calls leads">
@@ -163,6 +196,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
                         Source: {c.source?.name ?? 'Other'}
                         {c.setter && ` · Booked by ${c.setter.name}`}
                         {c.reason && ` · ${c.reason.name}`}
+                        {c.follow_up_date && ` · Downsell call on ${prettyDate(c.follow_up_date)}`}
                         {c.lead && ` · With ${c.lead.closer?.name ?? 'a closer'} on ${prettyDate(c.lead.call_date)}${c.lead.call_time ? `, ${prettyTime(c.lead.call_time)}` : ''}`}
                         {' · '}{time(c.submitted_at, settings.time_zone)}
                       </span>
@@ -220,9 +254,55 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
           )}
         </div>
 
+        {downsells.length > 0 && (
+          <>
+            <h2 id="downsells">Downsell calls {waiting.length > 0 && <span className="tag pending">{waiting.length} waiting for a result</span>}</h2>
+            <p className="muted small">People you pushed to downsell. After the downsell call, pick it here and say what happened.</p>
+            <ul className="calls leads">
+              {downsells.map((d) => (
+                <li key={d.id} data-downsell={d.prospect_name} data-result={d.downsell_result ?? ''}>
+                  <div className="lead">
+                    <strong>{d.prospect_name}</strong>
+                    <span className={`tag ${d.downsell_result === 'closed' ? 'closed_won' : d.downsell_result ? 'cancelled' : d.follow_up_date <= today ? 'pending' : ''}`}>
+                      {d.downsell_result === 'closed' ? `Closed · ${money(d.downsell_cash)}` : d.downsell_result ? 'Not closed' : d.follow_up_date <= today ? 'Needs a result' : 'Upcoming'}
+                    </span>
+                    <span className="small muted">Downsell call on {prettyDate(d.follow_up_date)} · triaged {prettyDate(d.report_date)}</span>
+                    {d.downsell_notes && <span className="small muted">{d.downsell_notes}</span>}
+                  </div>
+                  <details open={!d.downsell_result && d.follow_up_date <= today}>
+                    <summary className="link small">{d.downsell_result ? 'Change result' : 'Record what happened'}</summary>
+                    <form action={saveDownsell} className="stack">
+                      <input type="hidden" name="id" value={d.id} />
+                      <input type="hidden" name="date" value={date} />
+                      <label>
+                        What happened?
+                        <select name="downsell_result" required defaultValue={d.downsell_result ?? ''}>
+                          <option value="" disabled>Pick one</option>
+                          <option value="closed">Closed</option>
+                          <option value="not_closed">Not closed</option>
+                        </select>
+                      </label>
+                      <label>
+                        Cash collected
+                        <input name="downsell_cash" inputMode="decimal" placeholder="0" defaultValue={d.downsell_cash ?? ''} />
+                        <span className="small muted">Required when it closed.</span>
+                      </label>
+                      <label>
+                        Notes (optional)
+                        <textarea name="downsell_notes" rows={2} maxLength={4000} defaultValue={d.downsell_notes ?? ''} />
+                      </label>
+                      <button className="secondary">Save result</button>
+                    </form>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
         <h2>Add a triage call</h2>
         <p className="muted small">One entry per call, right after it happens. Your totals for the day are counted from these.</p>
-        <TriageForm action={addTriage} date={date} maxDate={addDays(date, 365)} sources={sources ?? []} setters={setters ?? []}
+        <TriageForm action={addTriage} date={date} maxDate={addDays(date, 365)} sources={sources ?? []}
           closers={closers ?? []} reasons={reasons ?? []} key={`${date}-${calls.length}`} />
       </main>
     </>

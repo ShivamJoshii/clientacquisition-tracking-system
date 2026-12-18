@@ -890,4 +890,34 @@ reset role;
 delete from leads where name = 'Pia Pushed';
 select assert_eq('Removing the booked lead removes its triage call', (select count(*) from triage_calls where prospect_name = 'Pia Pushed'), 0::bigint);
 
+-- Pushed to Downsell: the triager meets the prospect again
+select login('tia@example.com');
+set role authenticated;
+select expect_error('A downsell needs the date of the next call',
+  $$insert into triage_calls (triager_id, report_date, prospect_name, source_id, outcome) select current_rep_id(), team_today() - 1, 'X', (select id from lead_sources limit 1), 'downsell'$$);
+insert into triage_calls (triager_id, report_date, prospect_name, source_id, outcome, follow_up_date, ghl_updated)
+select current_rep_id(), team_today() - 1, 'Dawn Downsell', (select id from lead_sources order by name limit 1), 'downsell', team_today() + 3, true;
+select assert_eq('A downsell counts as a held call (the only one not held is the no show)',
+  (select calls || '/' || held from triage_day(current_rep_id(), team_today() - 1)), '5/4');
+reset role;
+select assert_eq('A downsell stays with the triager', stage_of('Dawn Downsell'), 'rebook/Tia Triager');
+select assert_eq('with no clock running', (select due_at is null and last_contact_at is not null from pipeline where name = 'Dawn Downsell'), true);
+
+-- The result of the downsell call
+select login('tia@example.com');
+set role authenticated;
+select expect_error('A closed downsell needs the cash collected',
+  $$update triage_calls set downsell_result = 'closed' where prospect_name = 'Dawn Downsell'$$);
+select expect_error('Only a downsell call can carry a downsell result',
+  $$update triage_calls set downsell_result = 'not_closed' where prospect_name = 'Bea Badfit'$$);
+update triage_calls set downsell_result = 'not_closed', downsell_notes = 'Wants to think about it' where prospect_name = 'Dawn Downsell';
+reset role;
+select assert_eq('Not closed leaves the lead with the triager', stage_of('Dawn Downsell'), 'rebook/Tia Triager');
+select login('tia@example.com');
+set role authenticated;
+update triage_calls set downsell_result = 'closed', downsell_cash = 1500 where prospect_name = 'Dawn Downsell';
+reset role;
+select assert_eq('A closed downsell is a win on the pipeline', stage_of('Dawn Downsell'), 'won/Tia Triager');
+select assert_eq('and keeps the cash collected', (select downsell_cash from triage_calls where prospect_name = 'Dawn Downsell'), 1500::numeric);
+
 \echo 'All acceptance tests passed.'
