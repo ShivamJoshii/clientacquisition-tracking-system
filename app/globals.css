@@ -266,7 +266,9 @@ th.group { text-align: center; border-left: 1px solid var(--line); }
   h1 { font-size: 1.5rem; }
   .card { padding: 1rem; }
   button:not(.link):not(.small-btn):not([data-clear]) { width: 100%; }
-  .row-form, .row-form.settings { grid-template-columns: 1fr 1fr; }
+  .row-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .row-form.settings { grid-template-columns: minmax(0, 1fr); }
+  .row-form input, .row-form select { min-width: 0; max-width: 100%; }
   .health li { grid-template-columns: auto 1fr; }
   .health li .muted { grid-column: 2; }
   .discord-id { flex-wrap: wrap; }
