@@ -24,9 +24,10 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
     group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null; source: { name: string } | null
   }[]
   const FLAGS = [
-    { key: 'group_chat_done', label: 'Group chat created and resources sent' },
-    { key: 'handoff_in_drive', label: 'Handoff is in the Google Drive' },
+    { key: 'handoff_done', label: 'Handoff done and WhatsApp group chat created' },
   ] as const
+  // One tick covers both: the two columns are kept in step.
+  const done = (l: { group_chat_done: boolean; handoff_in_drive: boolean }) => l.group_chat_done && l.handoff_in_drive
 
   return (
     <section id="sets">
@@ -75,9 +76,9 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
                     <input type="hidden" name="role" value={role} />
                     <input type="hidden" name="date" value={date} />
                     <input type="hidden" name="flag" value={f.key} />
-                    <input type="hidden" name="value" value={String(!l[f.key])} />
-                    <button className={`flag ${l[f.key] ? 'on' : ''}`} role="checkbox" aria-checked={l[f.key]} data-flag={f.key}>
-                      <span className="box" aria-hidden="true">{l[f.key] ? '✓' : ''}</span>
+                    <input type="hidden" name="value" value={String(!done(l))} />
+                    <button className={`flag ${done(l) ? 'on' : ''}`} role="checkbox" aria-checked={done(l)} data-flag={f.key}>
+                      <span className="box" aria-hidden="true">{done(l) ? '✓' : ''}</span>
                       {f.label}
                     </button>
                   </form>
@@ -129,12 +130,8 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
           </label>
         </div>
         <label className="tick">
-          <input type="checkbox" name="group_chat_done" />
-          <span>Group chat created and resources sent</span>
-        </label>
-        <label className="tick">
-          <input type="checkbox" name="handoff_in_drive" />
-          <span>Handoff is in the Google Drive</span>
+          <input type="checkbox" name="handoff_done" />
+          <span>Handoff done and WhatsApp group chat created</span>
         </label>
         <button className="secondary">Add lead</button>
       </form>

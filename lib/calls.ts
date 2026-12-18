@@ -33,7 +33,14 @@ export function readCall(formData: FormData) {
       next_call_date = raw
     }
   }
-  return { values: { prospect_name, outcome, cash_collected, notes, dq_reason_id, next_call_date } }
+  // Asked on every call that has a result: the closer tells GHL what happened, then says so here.
+  let ghl_updated: boolean | null = null
+  if (outcome) {
+    const g = String(formData.get('ghl_updated') ?? '')
+    if (g !== 'yes' && g !== 'no') return { error: 'Say whether you updated the disposition in GHL.' }
+    ghl_updated = g === 'yes'
+  }
+  return { values: { prospect_name, outcome, cash_collected, notes, dq_reason_id, next_call_date, ghl_updated } }
 }
 
 const optionalId = (formData: FormData, key: string) => {

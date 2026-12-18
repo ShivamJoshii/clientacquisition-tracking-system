@@ -26,15 +26,18 @@ async function save(formData: FormData) {
   if (!date || Object.values(v).some((n) => n === null)) back({ error: 'Enter whole numbers in every field.' })
   if (v.calls_held! > v.calls_on_calendar!) back({ error: 'Calls held cannot be more than calls on calendar.' })
   if (v.dq! > v.calls_held!) back({ error: 'DQ cannot be more than calls held.' })
+  const g = String(formData.get('ghl_updated') ?? '')
+  if (g !== 'yes' && g !== 'no') back({ error: 'Say whether you updated the dispositions in GHL.' })
+  const ghl_updated = g === 'yes'
   const { data: saved, error } = await supabase
     .from('triager_eod')
-    .upsert({ rep_id: rep.id, report_date: date, ...v, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
+    .upsert({ rep_id: rep.id, report_date: date, ...v, ghl_updated, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
     .select('pushed_to_closer')
     .maybeSingle()
   if (!error)
     await notifyEod({
       role: 'triager', name: rep.name, date: date as string, ...v, no_shows: v.calls_on_calendar! - v.calls_held!,
-      pushed_to_closer: saved?.pushed_to_closer ?? 0, link: appLink(`/triager?date=${date}`),
+      pushed_to_closer: saved?.pushed_to_closer ?? 0, ghl_updated: ghl_updated ? 'Yes' : 'Not yet', link: appLink(`/triager?date=${date}`),
     })
   back(error ? { error: error.message } : { ok: '1' })
 }
@@ -46,7 +49,7 @@ export default async function TriagerEOD({ searchParams }: { searchParams: Promi
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
   const { data: entry } = await supabase
     .from('triager_eod')
-    .select('calls_on_calendar, calls_held, pushed_to_closer, dq')
+    .select('calls_on_calendar, calls_held, pushed_to_closer, dq, ghl_updated')
     .eq('rep_id', rep.id)
     .eq('report_date', date)
     .maybeSingle()
@@ -88,6 +91,15 @@ export default async function TriagerEOD({ searchParams }: { searchParams: Promi
             No-shows are worked out for you: calls on calendar minus calls held. Pushed to a closer is counted from the
             leads you add below.
           </p>
+          <label>
+            Did you update the disposition in GHL for every call today?
+            <select name="ghl_updated" defaultValue={entry?.ghl_updated == null ? '' : entry.ghl_updated ? 'yes' : 'no'} required>
+              <option value="" disabled>Pick yes or not yet</option>
+              <option value="yes">Yes, GHL is updated</option>
+              <option value="no">Not yet</option>
+            </select>
+            <span className="small muted">After every call, mark what happened in GHL too.</span>
+          </label>
           <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
         </form>
         <LeadSection supabase={supabase} repId={rep.id} role="triager" date={date} />

@@ -22,7 +22,7 @@ Every prospect a closer has a call with (a booked lead or a call typed in by han
 | No response in 72 hours | A phone setter's dialer list (the booker if they are a phone setter, otherwise the one with the fewest leads) |
 | Qualified on the call (pitched, follow-up, completed) | The closer, for 30 days, then the dialer list |
 | Rebooked from the pipeline | The closer, with the person who rebooked it credited and getting it back on a no-show |
-| Closed Won, DQ, or marked Lost / DQ | Out of the pipeline |
+| Closed Won, DQ, or marked Lost or DQ on the pipeline (two separate buttons) | Out of the pipeline |
 | 30 days with nobody communicating (tries with no answer do not count) | Dropped |
 
 A database job runs every 10 minutes and applies the deadlines. If a manager turns on pipeline Discord messages on Admin (off by default), it also tags new owners, warns 12 hours before a response window ends, and on Monday at 9 AM lists everyone with leads untouched for 7 days. On Mondays a rep's first EOD is refused until each of those is marked Contacted, Lost or DQ. Managers see list sizes against each role's target (phone setters 100–150, closers 10–15, triagers 20–25, DM setters none) and every handoff, can move leads between people, and change all of these numbers on Admin.

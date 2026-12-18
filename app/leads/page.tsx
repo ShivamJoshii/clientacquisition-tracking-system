@@ -132,8 +132,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
               <thead>
                 <tr>
                   <th>Lead</th>
-                  <th>Group chat</th>
-                  <th>Handoff</th>
+                  <th>Handoff + group chat</th>
                   <th>Booked by</th>
                   <th>Booked</th>
                   <th>Closer</th>
@@ -151,8 +150,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                         {l.source?.name && <div className="small muted">Source: {l.source.name}</div>}
                         {l.notes && <div className="small muted">{l.notes}</div>}
                       </td>
-                      <td><span className={`tag ${l.group_chat_done ? 'submitted' : 'pending'}`}>{l.group_chat_done ? 'Done' : 'Not yet'}</span></td>
-                      <td><span className={`tag ${l.handoff_in_drive ? 'submitted' : 'pending'}`}>{l.handoff_in_drive ? 'Done' : 'Not yet'}</span></td>
+                      <td><span className={`tag ${l.group_chat_done && l.handoff_in_drive ? 'submitted' : 'pending'}`}>{l.group_chat_done && l.handoff_in_drive ? 'Done' : 'Not yet'}</span></td>
                       <td>
                         <Link href={`/dashboard/rep/${l.booked_by}`}>{l.booker?.name}</Link>{' '}
                         <span className="small muted">{roleLabel(l.booked_role)}</span>

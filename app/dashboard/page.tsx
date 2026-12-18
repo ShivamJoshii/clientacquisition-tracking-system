@@ -5,6 +5,7 @@ import { money, num, pct, ratio, time } from '@/lib/format'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import RangeFilter from '@/components/RangeFilter'
+import GhlCheck from '@/components/GhlCheck'
 
 const TABS = [
   { key: 'overview', label: 'Overview' },
@@ -383,6 +384,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           </div>
         )}
         <p className="muted small">Source is picked by the closer on calls they add by hand. Calls booked through a setter&apos;s lead show as No source.</p>
+        <GhlCheck supabase={supabase} from={range.from} to={range.to} kind="closer" />
       </>
     )
   }
@@ -442,6 +444,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           Left: what each triager reported in their EOD (no-shows = on calendar − held). Right: what closers reported
           on calls where they named this triager.
         </p>
+        <GhlCheck supabase={supabase} from={range.from} to={range.to} kind="triager" />
       </>
     )
   }
