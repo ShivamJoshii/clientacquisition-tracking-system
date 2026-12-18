@@ -903,4 +903,21 @@ reset role;
 select assert_eq('A downsell stays with the triager', stage_of('Dawn Downsell'), 'rebook/Tia Triager');
 select assert_eq('with no clock running', (select due_at is null and last_contact_at is not null from pipeline where name = 'Dawn Downsell'), true);
 
+-- The result of the downsell call
+select login('tia@example.com');
+set role authenticated;
+select expect_error('A closed downsell needs the cash collected',
+  $$update triage_calls set downsell_result = 'closed' where prospect_name = 'Dawn Downsell'$$);
+select expect_error('Only a downsell call can carry a downsell result',
+  $$update triage_calls set downsell_result = 'not_closed' where prospect_name = 'Bea Badfit'$$);
+update triage_calls set downsell_result = 'not_closed', downsell_notes = 'Wants to think about it' where prospect_name = 'Dawn Downsell';
+reset role;
+select assert_eq('Not closed leaves the lead with the triager', stage_of('Dawn Downsell'), 'rebook/Tia Triager');
+select login('tia@example.com');
+set role authenticated;
+update triage_calls set downsell_result = 'closed', downsell_cash = 1500 where prospect_name = 'Dawn Downsell';
+reset role;
+select assert_eq('A closed downsell is a win on the pipeline', stage_of('Dawn Downsell'), 'won/Tia Triager');
+select assert_eq('and keeps the cash collected', (select downsell_cash from triage_calls where prospect_name = 'Dawn Downsell'), 1500::numeric);
+
 \echo 'All acceptance tests passed.'

@@ -57,7 +57,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
   // closer are already above as leads.
   let triage = supabase
     .from('triage_calls')
-    .select('id, prospect_name, report_date, outcome, follow_up_date, triager_id, setter_id, source:lead_sources(name), ' +
+    .select('id, prospect_name, report_date, outcome, follow_up_date, downsell_result, downsell_cash, triager_id, setter_id, source:lead_sources(name), ' +
       'triager:reps!triage_calls_triager_id_fkey(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name)')
     .neq('outcome', 'pushed')
     .gte('report_date', from)
@@ -227,7 +227,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                     <td>
                       <span className={`tag triage-${c.outcome}`}>{triageLabel(c.outcome)}</span>
                       {c.reason?.name && <div className="small muted">{c.reason.name}</div>}
-                      {c.follow_up_date && <div className="small muted">Downsell call {prettyDate(c.follow_up_date)}</div>}
+                      {c.follow_up_date && <div className="small muted">Downsell call {prettyDate(c.follow_up_date)}{c.downsell_result === 'closed' ? ` · Closed, ${money(c.downsell_cash)}` : c.downsell_result ? ' · Not closed' : ''}</div>}
                     </td>
                   </tr>
                 ))}

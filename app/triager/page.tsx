@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { getSettings, getToday, requireRep } from '@/lib/auth'
 import { dateField, q } from '@/lib/form'
 import { addDays, isDate, prettyDate } from '@/lib/dates'
-import { time } from '@/lib/format'
+import { money, time } from '@/lib/format'
 import { prettyTime, readLead } from '@/lib/leads'
 import { readTriage, triageLabel } from '@/lib/triage'
 import { setLeadFlag } from '@/lib/actions'
@@ -74,6 +74,28 @@ async function setGhl(formData: FormData) {
   back(date, error ? { error: error.message } : {})
 }
 
+// What happened on a downsell call: closed or not, the cash collected and notes.
+async function saveDownsell(formData: FormData) {
+  'use server'
+  const { supabase } = await requireRep('triager', 'manager')
+  const today = await getToday()
+  const date = dateField(formData, 'date', today) ?? today
+  const result = String(formData.get('downsell_result') ?? '')
+  const cashRaw = String(formData.get('downsell_cash') ?? '').trim()
+  if (result !== 'closed' && result !== 'not_closed') back(date, { error: 'Pick what happened on the downsell call.' })
+  if (result === 'closed' && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) back(date, { error: 'Enter the cash collected on the downsell.' })
+  if (cashRaw && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) back(date, { error: 'Cash collected must be a number.' })
+  const { error } = await supabase
+    .from('triage_calls')
+    .update({
+      downsell_result: result, downsell_cash: cashRaw ? Number(cashRaw) : result === 'closed' ? 0 : null,
+      downsell_notes: String(formData.get('downsell_notes') ?? '').trim() || null, downsell_at: new Date().toISOString(),
+    })
+    .eq('id', String(formData.get('id')))
+    .eq('outcome', 'downsell')
+  back(date, error ? { error: error.message } : { ok: 'Downsell result saved.' })
+}
+
 // Confirms the day. The totals are counted from the calls, never typed.
 async function confirmEod(formData: FormData) {
   'use server'
@@ -125,6 +147,16 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
   ])
+  // Downsell calls this triager booked: the ones still waiting for a result, plus recent results.
+  const { data: ds } = await supabase
+    .from('triage_calls')
+    .select('id, prospect_name, report_date, follow_up_date, downsell_result, downsell_cash, downsell_notes, downsell_at')
+    .eq('triager_id', rep.id).eq('outcome', 'downsell')
+    .or(`downsell_result.is.null,follow_up_date.gte.${addDays(today, -14)}`)
+    .order('follow_up_date')
+  type Downsell = { id: string; prospect_name: string; report_date: string; follow_up_date: string; downsell_result: string | null; downsell_cash: number | null; downsell_notes: string | null }
+  const downsells = (ds ?? []) as Downsell[]
+  const waiting = downsells.filter((d) => !d.downsell_result)
   const calls = (rows ?? []) as unknown as Call[]
   const n = (o: string) => calls.filter((c) => c.outcome === o).length
   const ghlMissing = calls.filter((c) => !c.ghl_updated).length
@@ -222,6 +254,52 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
             </form>
           )}
         </div>
+
+        {downsells.length > 0 && (
+          <>
+            <h2 id="downsells">Downsell calls {waiting.length > 0 && <span className="tag pending">{waiting.length} waiting for a result</span>}</h2>
+            <p className="muted small">People you pushed to downsell. After the downsell call, pick it here and say what happened.</p>
+            <ul className="calls leads">
+              {downsells.map((d) => (
+                <li key={d.id} data-downsell={d.prospect_name} data-result={d.downsell_result ?? ''}>
+                  <div className="lead">
+                    <strong>{d.prospect_name}</strong>
+                    <span className={`tag ${d.downsell_result === 'closed' ? 'closed_won' : d.downsell_result ? 'cancelled' : d.follow_up_date <= today ? 'pending' : ''}`}>
+                      {d.downsell_result === 'closed' ? `Closed · ${money(d.downsell_cash)}` : d.downsell_result ? 'Not closed' : d.follow_up_date <= today ? 'Needs a result' : 'Upcoming'}
+                    </span>
+                    <span className="small muted">Downsell call on {prettyDate(d.follow_up_date)} · triaged {prettyDate(d.report_date)}</span>
+                    {d.downsell_notes && <span className="small muted">{d.downsell_notes}</span>}
+                  </div>
+                  <details open={!d.downsell_result && d.follow_up_date <= today}>
+                    <summary className="link small">{d.downsell_result ? 'Change result' : 'Record what happened'}</summary>
+                    <form action={saveDownsell} className="stack">
+                      <input type="hidden" name="id" value={d.id} />
+                      <input type="hidden" name="date" value={date} />
+                      <label>
+                        What happened?
+                        <select name="downsell_result" required defaultValue={d.downsell_result ?? ''}>
+                          <option value="" disabled>Pick one</option>
+                          <option value="closed">Closed</option>
+                          <option value="not_closed">Not closed</option>
+                        </select>
+                      </label>
+                      <label>
+                        Cash collected
+                        <input name="downsell_cash" inputMode="decimal" placeholder="0" defaultValue={d.downsell_cash ?? ''} />
+                        <span className="small muted">Required when it closed.</span>
+                      </label>
+                      <label>
+                        Notes (optional)
+                        <textarea name="downsell_notes" rows={2} maxLength={4000} defaultValue={d.downsell_notes ?? ''} />
+                      </label>
+                      <button className="secondary">Save result</button>
+                    </form>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
 
         <h2>Add a triage call</h2>
         <p className="muted small">One entry per call, right after it happens. Your totals for the day are counted from these.</p>
