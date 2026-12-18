@@ -162,7 +162,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const triage = async (name, outcome, { setter, closer, ghl = 'yes', source = 'Webinar' } = {}) => {
     await page.fill('#add-triage input[name=prospect_name]', name)
     await page.selectOption('#add-triage select[name=source_id]', { label: source })
-    if (setter) await page.selectOption('#add-triage select[name=setter_id]', { label: setter })
+    ok(await page.locator('#add-triage select[name=setter_id]').count() === 0 || name !== 'Gil Noghl', 'Triage calls are self booked, so the form does not ask who booked them')
     await page.selectOption('#add-triage select[name=outcome]', outcome)
     if (outcome === 'pushed') { await page.selectOption('#add-triage select[name=closer_id]', { label: closer }); await page.fill('#add-triage input[name=call_time]', '15:00')
       // Booked for tomorrow, so today's closer numbers in the checks below stay as they were.

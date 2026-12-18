@@ -8,14 +8,13 @@ type Props = {
   date: string
   maxDate: string
   sources: Person[]
-  setters: Person[]
   closers: Person[]
   reasons: Person[]
 }
 
 // One triage call: who it was, where they came from and what happened. The extra fields
 // depend on the outcome, the same way the closer's call form works.
-export default function TriageForm({ action, date, maxDate, sources, setters, closers, reasons }: Props) {
+export default function TriageForm({ action, date, maxDate, sources, closers, reasons }: Props) {
   const [outcome, setOutcome] = useState('')
   return (
     <form action={action} className="card stack" id="add-triage">
@@ -32,19 +31,12 @@ export default function TriageForm({ action, date, maxDate, sources, setters, cl
         </select>
       </label>
       <label>
-        Who booked this triage call?
-        <select name="setter_id" defaultValue="">
-          <option value="">Nobody / Unknown</option>
-          {setters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-      </label>
-      <label>
         What happened?
         <select name="outcome" required value={outcome} onChange={(e) => setOutcome(e.target.value)}>
           <option value="" disabled>Pick the outcome</option>
           {TRIAGE_OUTCOMES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
-        {outcome === 'no_show' && <span className="small muted">This lead goes back to whoever booked it for a response, or onto your pipeline if nobody is named.</span>}
+        {outcome === 'no_show' && <span className="small muted">This lead goes onto your pipeline. You have 72 hours to get a response and rebook them.</span>}
         {outcome === 'downsell' && <span className="small muted">You meet this prospect again to offer the downsell plan. They stay on your pipeline until you mark them Rebooked, Lost or DQ.</span>}
         {outcome === 'nurture' && <span className="small muted">This lead stays on your pipeline until you mark it Rebooked, Lost or DQ.</span>}
       </label>

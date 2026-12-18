@@ -30,7 +30,6 @@ export function readTriage(formData: FormData) {
   return {
     values: {
       prospect_name, source_id, outcome, dq_reason_id, follow_up_date,
-      setter_id: text('setter_id') || null,
       ghl_updated: g === 'yes',
       notes: text('notes') || null,
     },

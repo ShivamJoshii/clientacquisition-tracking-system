@@ -133,7 +133,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
   const { supabase, rep } = await requireRep('triager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
-  const [{ data: rows }, { data: entry }, { data: sources }, { data: setters }, { data: closers }, { data: reasons }] = await Promise.all([
+  const [{ data: rows }, { data: entry }, { data: sources }, { data: closers }, { data: reasons }] = await Promise.all([
     supabase
       .from('triage_calls')
       .select('id, prospect_name, outcome, follow_up_date, ghl_updated, notes, submitted_at, source:lead_sources(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name), ' +
@@ -143,7 +143,6 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
       .order('submitted_at'),
     supabase.from('triager_eod').select('calls_on_calendar, calls_held, pushed_to_closer, dq, updated_at').eq('rep_id', rep.id).eq('report_date', date).maybeSingle(),
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
-    supabase.from('reps').select('id, name').overlaps('roles', ['setter', 'dm_setter']).eq('active', true).order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
   ])
@@ -303,7 +302,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
 
         <h2>Add a triage call</h2>
         <p className="muted small">One entry per call, right after it happens. Your totals for the day are counted from these.</p>
-        <TriageForm action={addTriage} date={date} maxDate={addDays(date, 365)} sources={sources ?? []} setters={setters ?? []}
+        <TriageForm action={addTriage} date={date} maxDate={addDays(date, 365)} sources={sources ?? []}
           closers={closers ?? []} reasons={reasons ?? []} key={`${date}-${calls.length}`} />
       </main>
     </>

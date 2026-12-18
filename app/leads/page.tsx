@@ -219,7 +219,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                     </td>
                     <td>–</td>
                     <td>
-                      {c.setter ? <Link href={`/dashboard/rep/${c.setter_id}`}>{c.setter.name}</Link> : <span className="muted">Not named</span>}
+                      {c.setter ? <Link href={`/dashboard/rep/${c.setter_id}`}>{c.setter.name}</Link> : <span className="muted">Self booked</span>}
                     </td>
                     <td className="nowrap">–</td>
                     <td><span className="muted">Triage: </span><Link href={`/dashboard/rep/${c.triager_id}`}>{c.triager?.name}</Link></td>
