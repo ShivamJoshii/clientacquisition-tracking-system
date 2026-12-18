@@ -420,3 +420,8 @@ details[open] > summary.flag { color: var(--ink); border-color: var(--line-stron
 .eod-notes ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .75rem; }
 .eod-notes li { display: grid; gap: .15rem; }
 td.eod-note { max-width: 28rem; }
+
+/* Triage call outcomes */
+.tag.triage-pushed { background: var(--ok-bg); color: var(--ok); }
+.tag.triage-dq, .tag.triage-bad_fit, .tag.triage-no_show { background: var(--err-bg); color: var(--err); }
+.tag.triage-nurture { background: var(--warn-bg); color: var(--warn); }

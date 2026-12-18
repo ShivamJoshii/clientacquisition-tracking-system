@@ -16,7 +16,7 @@ export default function Nav({ rep, active }: { rep: Rep; active?: string }) {
   const quick = [
     rep.roles.includes('setter') && { href: '/setter#add-lead', label: 'Add a lead' },
     rep.roles.includes('dm_setter') && !rep.roles.includes('setter') && { href: '/dm#add-lead', label: 'Add a lead' },
-    rep.roles.includes('triager') && !rep.roles.includes('setter') && !rep.roles.includes('dm_setter') && { href: '/triager#add-lead', label: 'Add a lead' },
+    rep.roles.includes('triager') && !rep.roles.includes('setter') && !rep.roles.includes('dm_setter') && { href: '/triager#add-triage', label: 'Log a triage call' },
     rep.roles.includes('closer') && { href: '/calls', label: 'Log a call' },
     rep.roles.includes('manager') && { href: '/leads', label: 'Find a lead' },
     rep.roles.includes('manager') && { href: '/admin', label: 'Add a rep' },

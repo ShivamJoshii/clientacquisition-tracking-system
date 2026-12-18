@@ -3,6 +3,7 @@ import { getToday, requireRep, roleLabel } from '@/lib/auth'
 import { addDays, isDate, prettyDate } from '@/lib/dates'
 import { prettyTime } from '@/lib/leads'
 import { outcomeLabel } from '@/lib/outcomes'
+import { triageLabel } from '@/lib/triage'
 import { money, num, pct } from '@/lib/format'
 import Nav from '@/components/Nav'
 
@@ -52,7 +53,21 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
   if (sp.closer) manual = manual.eq('closer_id', sp.closer)
   if (search) manual = manual.ilike('prospect_name', `%${search.replace(/[%_\\]/g, '\\$&')}%`)
 
-  const [{ data, error }, { data: reps }, { data: typed, error: typedError }, { data: later }] = await Promise.all([
+  // Triage calls that did not go to a closer (DQ, Bad Fit, No Show, Nurture). The ones pushed to a
+  // closer are already above as leads.
+  let triage = supabase
+    .from('triage_calls')
+    .select('id, prospect_name, report_date, outcome, triager_id, setter_id, source:lead_sources(name), ' +
+      'triager:reps!triage_calls_triager_id_fkey(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name)')
+    .neq('outcome', 'pushed')
+    .gte('report_date', from)
+    .lte('report_date', to)
+    .order('report_date', { ascending: false })
+    .limit(500)
+  if (/^[0-9a-f-]{36}$/i.test(sp.booker ?? '')) triage = triage.or(`setter_id.eq.${sp.booker},triager_id.eq.${sp.booker}`)
+  if (search) triage = triage.ilike('prospect_name', `%${search.replace(/[%_\\]/g, '\\$&')}%`)
+
+  const [{ data, error }, { data: reps }, { data: typed, error: typedError }, { data: later }, { data: triaged }] = await Promise.all([
     query,
     supabase.from('reps').select('id, name, roles').order('name'),
     manual,
@@ -63,7 +78,10 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
       .not('follow_up_of', 'is', null)
       .gte('report_date', from)
       .limit(2000),
+    // A triage call never reached a closer, so it is left out when one closer is picked.
+    sp.closer ? Promise.resolve({ data: [] }) : triage,
   ])
+  const triageRows = (triaged ?? []) as unknown as Row[]
   // A follow-up on a hand-typed call replaces it as the lead's current standing.
   const next = new Map<string, Row>(((later ?? []) as Row[]).map((c) => [c.follow_up_of, c]))
   const current = (c: Row) => {
@@ -85,7 +103,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
       <Nav rep={rep} active="/leads" />
       <main className="wide">
         <h1>
-          Leads <span className="tag">{leads.length + manualRows.length}</span>
+          Leads <span className="tag">{leads.length + manualRows.length + triageRows.length}</span>
         </h1>
         <form className="card filters-form" method="get">
           <label>
@@ -124,8 +142,8 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
           <button className="small-btn">Show</button>
         </form>
         {(error || typedError) && <p className="flash err">{(error ?? typedError)?.message}</p>}
-        {leads.length + manualRows.length === 0 ? (
-          <p className="muted">No leads match. Setters and triagers add them on their EOD screens, and closers when they add a call by hand.</p>
+        {leads.length + manualRows.length + triageRows.length === 0 ? (
+          <p className="muted">No leads match. Setters add them on their EOD screens, triagers on every triage call, and closers when they add a call by hand.</p>
         ) : (
           <div className="scroll">
             <table>
@@ -174,7 +192,6 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                         <div className="small muted">Added by closer{c.source?.name ? ` · Source: ${c.source.name}` : ''}</div>
                       </td>
                       <td>–</td>
-                      <td>–</td>
                       <td>
                         {by ? (
                           <>
@@ -194,6 +211,25 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                     </tr>
                   )
                 })}
+                {triageRows.map((c) => (
+                  <tr key={c.id} className="by-triager" data-triage-lead={c.prospect_name}>
+                    <td>
+                      <strong>{c.prospect_name}</strong>
+                      <div className="small muted">Triage call · Source: {c.source?.name ?? 'Other'}</div>
+                    </td>
+                    <td>–</td>
+                    <td>
+                      {c.setter ? <Link href={`/dashboard/rep/${c.setter_id}`}>{c.setter.name}</Link> : <span className="muted">Not named</span>}
+                    </td>
+                    <td className="nowrap">–</td>
+                    <td><span className="muted">Triage: </span><Link href={`/dashboard/rep/${c.triager_id}`}>{c.triager?.name}</Link></td>
+                    <td className="nowrap">{prettyDate(c.report_date)}</td>
+                    <td>
+                      <span className={`tag triage-${c.outcome}`}>{triageLabel(c.outcome)}</span>
+                      {c.reason?.name && <div className="small muted">{c.reason.name}</div>}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

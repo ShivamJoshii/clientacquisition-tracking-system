@@ -21,26 +21,26 @@ export default async function GhlCheck({ supabase, from, to, kind }: {
     }))
   } else {
     const { data } = await supabase
-      .from('triager_eod')
-      .select('id, report_date, ghl_updated, rep:reps!triager_eod_rep_id_fkey(name)')
-      .gte('report_date', from).lte('report_date', to).not('ghl_updated', 'is', null)
+      .from('triage_calls')
+      .select('id, prospect_name, report_date, ghl_updated, triager:reps!triage_calls_triager_id_fkey(name)')
+      .gte('report_date', from).lte('report_date', to)
       .order('report_date', { ascending: false })
     answered = (data ?? []).length
-    rows = (data ?? []).filter((e: { ghl_updated: boolean }) => !e.ghl_updated).map((e: { id: string; report_date: string; rep: { name: string } | null }) => ({
-      key: e.id, who: e.rep?.name ?? '', what: `EOD for ${prettyDate(e.report_date)}`,
+    rows = (data ?? []).filter((c: { ghl_updated: boolean | null }) => !c.ghl_updated).map((c: { id: string; prospect_name: string; report_date: string; triager: { name: string } | null }) => ({
+      key: c.id, who: c.triager?.name ?? '', what: `${c.prospect_name} · ${prettyDate(c.report_date)}`,
     }))
   }
   return (
     <section id="ghl-check" data-not-updated={rows.length}>
       <h2>GHL dispositions <span className={`tag ${rows.length ? 'pending' : 'submitted'}`}>{rows.length ? `${rows.length} not updated` : 'All updated'}</span></h2>
       <p className="muted small">
-        {kind === 'closer' ? 'Closers answer' : 'Triagers answer'} &quot;Did you update the disposition in GHL?&quot; on every {kind === 'closer' ? 'call result' : 'EOD'}.
+        {kind === 'closer' ? 'Closers answer' : 'Triagers answer'} &quot;Did you update the disposition in GHL?&quot; on every {kind === 'closer' ? 'call result' : 'triage call'}.
         {' '}{answered} answered in these dates{rows.length ? ', and these said Not yet:' : '.'}
       </p>
       {rows.length > 0 && (
         <div className="scroll">
           <table>
-            <thead><tr><th>{kind === 'closer' ? 'Closer' : 'Triager'}</th><th>{kind === 'closer' ? 'Call' : 'Report'}</th></tr></thead>
+            <thead><tr><th>{kind === 'closer' ? 'Closer' : 'Triager'}</th><th>Call</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.key}><td>{r.who}</td><td>{r.href ? <Link href={r.href}>{r.what}</Link> : r.what}</td></tr>

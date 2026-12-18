@@ -3,7 +3,7 @@
 One mobile-friendly web app where setters, triagers and closers file their end-of-day reports, and managers see the team's numbers on one dashboard. Built from *Sara's Plan: Sales Team EOD Tracker* (Dec 9, 2026).
 
 - **Setters**: dials and sets booked, once a day. Reopening the day edits that day's entry.
-- **Triagers**: calls on calendar, held, pushed to a closer, DQ. No-shows are calculated.
+- **Triagers**: one entry per triage call on My triage calls (prospect, source, who booked it, outcome: Pushed to Closer, DQ, Bad Fit, No Show or Nurture, and whether GHL was updated). Pushed to Closer books the lead with a closer; a No Show goes back to whoever booked it for 72 hours (or onto the triager's pipeline); Nurture stays on the triager's pipeline. The day's totals are counted from the calls and sent with a one-tap Confirm EOD. Managers see every outcome per triager and per source on the Triagers tab, and every triage call on Leads.
 - **Closers**: one entry per call (prospect, setter responsible, triager responsible, outcome, cash on a close, notes). Closers can search every call assigned to them on My calls, plus a one-tap "Confirm EOD", which also works on a zero-call day.
 - **Managers**: dashboard with Overview, Setters, Closers and Triagers tabs; Today, Yesterday, This Week, This Month or a custom range; Submitted / Missing list; a page per rep with 7-day and 30-day views and every entry; an Admin page for reps, setter attribution, time zone, cut-off and the edit history.
 
@@ -48,7 +48,7 @@ Definitions the plan left open, set in one place in the migration (`closer_calls
 - **Eligible appointment**: any reported outcome except Rescheduled (a rescheduled call has not been resolved yet).
 - **Completed** (the call happened): Closed Won, Pitched – Not Closed, Follow-Up Scheduled, Disqualified, Completed – Not Pitched.
 - **Pitched**: Closed Won, Pitched – Not Closed, Follow-Up Scheduled.
-- **Submitted / Missing**: setters and triagers are Submitted once they file the day's EOD; closers once they tap Confirm EOD. Before the cut-off, anyone who has not reported shows as *Not yet*; after it, *Missing*. Managers are not on the list.
+- **Submitted / Missing**: setters are Submitted once they file the day's EOD; triagers and closers once they tap Confirm EOD. Before the cut-off, anyone who has not reported shows as *Not yet*; after it, *Missing*. Managers are not on the list.
 
 Rules enforced by the database, not just the screens:
 
