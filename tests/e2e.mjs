@@ -523,6 +523,26 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const page = await signIn('sam@example.com', 'Reset-pass-789', true)
   ok(page.url().includes('/account/password'), 'Reset password forces choosing a new one')
 }
+// A closer hands a lead to another closer; the EOD takes cash collected outside calls
+{
+  const cara = await login('cara@example.com')
+  await cara.goto(`${BASE}/pipeline`); await cara.settle()
+  const lead = cara.locator('li[data-lead]:has(button[data-act=transfer])').first()
+  const who = await lead.getAttribute('data-lead')
+  await lead.locator('summary:text-is("Transfer to another closer")').click()
+  await lead.locator('form:has(button[data-act=transfer]) select[name=closer_id]').selectOption({ label: 'Cole Closer' })
+  await Promise.all([cara.waitForNavigation(), lead.locator('button[data-act=transfer]').click()]); await cara.settle()
+  ok((await cara.locator('body').textContent()).includes('handed over') && await cara.locator(`li[data-lead="${who}"]`).count() === 0, 'A closer transfers one of their leads to another closer and it leaves their list')
+  const cole = await login('cole@example.com')
+  await cole.goto(`${BASE}/pipeline`); await cole.settle()
+  ok(await cole.locator(`li[data-lead="${who}"]`).count() === 1 && (await cole.locator(`li[data-lead="${who}"]`).textContent()).includes('Handed over to Cole Closer by Cara Closer'), 'The other closer now owns the lead, with who handed it over')
+  await cole.goto(`${BASE}/calls`); await cole.settle()
+  if (await cole.locator('button:has-text("Confirm EOD for")').count()) {
+    await cole.fill('input[name=eod_cash]', '750'); await cole.fill('textarea[name=eod_notes]', 'Instalment from an older deal')
+    await cole.click('button:has-text("Confirm EOD for")'); await cole.waitForURL(/ok=EOD/); await cole.settle()
+  }
+  ok((await cole.locator('.flash.ok').last().textContent()).includes('EOD confirmed'), 'A closer confirms the day, with cash collected outside calls when there is any')
+}
 await browser.close()
 console.log(failures ? `${failures} FAILED` : 'All app checks passed.')
 process.exit(failures ? 1 : 0)

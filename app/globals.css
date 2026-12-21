@@ -425,3 +425,8 @@ td.eod-note { max-width: 28rem; }
 .tag.triage-pushed { background: var(--ok-bg); color: var(--ok); }
 .tag.triage-dq, .tag.triage-bad_fit, .tag.triage-no_show { background: var(--err-bg); color: var(--err); }
 .tag.triage-nurture, .tag.triage-downsell { background: var(--warn-bg); color: var(--warn); }
+
+.owed-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .55rem .8rem; }
+.calls .owed-row a { color: inherit; display: inline; padding: 0; border: 0; background: none; box-shadow: none; }
+.owed-row button { width: auto; flex: none; margin: 0; }
+#eod-owed li { background: var(--card); border: 1px solid var(--line, rgba(0,0,0,.08)); border-radius: 12px; }

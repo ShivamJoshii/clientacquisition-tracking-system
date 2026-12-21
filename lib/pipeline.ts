@@ -5,7 +5,7 @@ import { isDate } from '@/lib/dates'
 
 const back = (formData: FormData) => {
   const b = String(formData.get('back') ?? '/pipeline')
-  return b.startsWith('/pipeline') ? b : '/pipeline'
+  return b.startsWith('/pipeline') || b === '/calls' ? b : '/pipeline'
 }
 const go = (path: string, key: 'ok' | 'error', msg: string): never => {
   const url = new URL(path, 'http://x')
@@ -52,4 +52,13 @@ export async function assignLead(formData: FormData) {
   if (!owner) go(back(formData), 'error', 'Pick who gets this lead.')
   const { error } = await supabase.rpc('pipeline_assign', { p_id: id(formData), p_owner: owner })
   go(back(formData), error ? 'error' : 'ok', error ? error.message : `${name(formData)}: moved.`)
+}
+
+// A closer hands one of their own leads to another closer (managers can do it for anyone).
+export async function transferLead(formData: FormData) {
+  const { supabase } = await requireRep('closer', 'manager')
+  const to = String(formData.get('closer_id') ?? '')
+  if (!to) go(back(formData), 'error', 'Pick the closer who takes this lead.')
+  const { error } = await supabase.rpc('pipeline_transfer', { p_id: id(formData), p_to: to })
+  go(back(formData), error ? 'error' : 'ok', error ? error.message : `${name(formData)}: handed over.`)
 }
