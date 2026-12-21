@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { getSettings, getToday, requireRep, roleLabel, type Rep } from '@/lib/auth'
 import { addDays } from '@/lib/dates'
-import { assignLead, closeLead, markAttempted, markContacted, rebookLead } from '@/lib/pipeline'
+import { assignLead, closeLead, markAttempted, markContacted, rebookLead, transferLead } from '@/lib/pipeline'
 import { STAGE_LABEL, OPEN_STAGES, targetFor, timeLeft, daysSince } from '@/lib/pipeline-rules'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
@@ -141,6 +141,25 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
                     </span>
                     {r.stage !== 'booked' && <Status row={r} now={now} />}
                     {stale(r) && <span className="small"><span className="tag pending">Not touched in {daysSince(touched(r), now)} days</span></span>}
+                    {r.owner_role === 'closer' && (r.stage === 'booked' || r.stage === 'closer') && closers.some((c) => c.id !== who.id) && (
+                      <div className="pipe-actions">
+                        <details>
+                          <summary className="flag">Transfer to another closer</summary>
+                          <form action={transferLead} className="stack">
+                            <Hidden r={r} back={backTo} />
+                            <label>
+                              Hand this lead to
+                              <select name="closer_id" required defaultValue="">
+                                <option value="" disabled>Pick a closer</option>
+                                {closers.filter((c) => c.id !== who.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                              </select>
+                            </label>
+                            <p className="muted small">The lead, its booked call and any follow-up move to them.</p>
+                            <button className="small-btn" data-act="transfer">Transfer lead</button>
+                          </form>
+                        </details>
+                      </div>
+                    )}
                     {r.stage !== 'booked' && (
                       <div className="pipe-actions">
                         <form action={markAttempted}>

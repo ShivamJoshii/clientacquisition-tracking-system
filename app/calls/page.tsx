@@ -62,10 +62,14 @@ async function confirmEod(formData: FormData) {
   const { supabase, rep } = await requireRep('closer')
   const today = await getToday()
   const date = dateField(formData, 'date', today) ?? today
+  const from = dateField(formData, 'from', today) ?? date
+  const cashRaw = String(formData.get('eod_cash') ?? '').trim()
+  if (cashRaw && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) redirect(`/calls?${q({ date: from, error: 'Cash collected must be a number.' })}`)
+  const notes = String(formData.get('eod_notes') ?? '').trim() || null
   const { error } = await supabase
     .from('closer_eod')
-    .upsert({ closer_id: rep.id, report_date: date }, { onConflict: 'closer_id,report_date', ignoreDuplicates: true })
-  redirect(`/calls?${q(error ? { date, error: error.message } : { date, ok: 'EOD confirmed. Thanks!' })}`)
+    .upsert({ closer_id: rep.id, report_date: date, cash_collected: cashRaw ? Number(cashRaw) : null, notes }, { onConflict: 'closer_id,report_date', ignoreDuplicates: true })
+  redirect(`/calls?${q(error ? { date: from, error: error.message } : { date: from, ok: `EOD saved for ${prettyDate(date)}. Thanks!` })}`)
 }
 
 export default async function MyCalls({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -82,7 +86,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
       .eq('closer_id', rep.id)
       .eq('report_date', date)
       .order('submitted_at'),
-    supabase.from('closer_eod').select('confirmed_at').eq('closer_id', rep.id).eq('report_date', date).maybeSingle(),
+    supabase.from('closer_eod').select('confirmed_at, cash_collected, notes').eq('closer_id', rep.id).eq('report_date', date).maybeSingle(),
     supabase.from('reps').select('id, name').overlaps('roles', ['setter', 'dm_setter']).eq('active', true).order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['triager']).eq('active', true).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
@@ -94,6 +98,17 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
     supabase.from('closer_calls').select('id, prospect_name, report_date, outcome').eq('closer_id', rep.id)
       .order('report_date', { ascending: false }).order('submitted_at').limit(1000),
   ])
+  // Days in the last two weeks with no confirmed EOD. Every day counts, calls or not.
+  const [{ data: started }, { data: me }] = await Promise.all([
+    supabase.from('settings').select('leads_since').single(),
+    supabase.from('reps').select('created_at').eq('id', rep.id).single(),
+  ])
+  const joined = me?.created_at ? new Intl.DateTimeFormat('en-CA', { timeZone: settings.time_zone }).format(new Date(me.created_at)) : ''
+  const since = [addDays(today, -14), started?.leads_since ?? '', joined].sort().at(-1)!
+  const { data: confirmed } = await supabase.from('closer_eod').select('report_date').eq('closer_id', rep.id).gte('report_date', since)
+  const have = new Set((confirmed ?? []).map((e) => e.report_date))
+  const owed: string[] = []
+  for (let d = since; d < today; d = addDays(d, 1)) if (!have.has(d)) owed.push(d)
   const mine = [...(booked ?? [])].sort((a, b) => a.report_date.localeCompare(b.report_date))
   const pendingToday = (calls ?? []).filter((c) => !c.outcome).length
   const setterName = (id: string | null) => setters?.find((s) => s.id === id)?.name ?? 'Unassigned'
@@ -117,6 +132,24 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
                     <strong>{c.prospect_name}</strong>
                     <span className="tag pending">{prettyDate(c.report_date)}</span>
                   </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {owed.length > 0 && (
+          <div className="card stack needs" id="eod-owed">
+            <h3>EOD not confirmed <span className="tag pending">{owed.length}</span></h3>
+            <p className="muted small">Recording your calls does not confirm the day. Confirm each day here, also the days you had no calls. Until then it shows as missed.</p>
+            <ul className="calls">
+              {owed.map((d) => (
+                <li key={d} data-owed={d}>
+                  <form action={confirmEod} className="owed-row">
+                    <input type="hidden" name="date" value={d} />
+                    <input type="hidden" name="from" value={date} />
+                    <Link href={`/calls?date=${d}`}><strong>{prettyDate(d)}</strong></Link>
+                    <button className="small-btn secondary">Confirm EOD</button>
+                  </form>
                 </li>
               ))}
             </ul>
@@ -150,12 +183,23 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
           {eod ? (
             <p className="flash ok">
               EOD confirmed for {prettyDate(date)} at {time(eod.confirmed_at, settings.time_zone)}.
+              {eod.cash_collected != null && ` Other cash collected: ${money(eod.cash_collected)}.`}
+              {eod.notes && ` ${eod.notes}`}
             </p>
           ) : date > today ? (
             <p className="muted small">These calls are booked for a later day. If one happens early, tap it and record the outcome: it moves to today.</p>
           ) : (
             <form action={confirmEod}>
               <input type="hidden" name="date" value={date} />
+              <label>
+                Cash collected today outside the calls above (optional)
+                <input name="eod_cash" inputMode="decimal" placeholder="0" />
+                <span className="small muted">For payments that came in without a call, like an instalment. Cash on a call goes on that call.</span>
+              </label>
+              <label>
+                Notes (optional)
+                <textarea name="eod_notes" rows={2} maxLength={4000} />
+              </label>
               {pendingToday > 0 && (
                 <p className="muted small">{pendingToday} of these still need an outcome. Tap a call to record what happened.</p>
               )}

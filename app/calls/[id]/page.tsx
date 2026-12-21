@@ -9,6 +9,7 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import CallForm from '@/components/CallForm'
 import { eocBody, notifyEoc } from '@/lib/notify'
+import { transferLead } from '@/lib/pipeline'
 
 async function updateCall(formData: FormData) {
   'use server'
@@ -47,11 +48,11 @@ export default async function EditCall({
   const { supabase, rep } = await requireRep('closer')
   const { data: call } = await supabase
     .from('closer_calls')
-    .select('id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, notes, dq_reason_id, next_call_date, lead_id, follow_up_of, source_id, ghl_updated')
+    .select('id, report_date, prospect_name, setter_id, triager_id, outcome, cash_collected, notes, dq_reason_id, next_call_date, lead_id, follow_up_of, source_id, ghl_updated, pipeline_id, closer_id')
     .eq('id', id)
     .maybeSingle()
   if (!call) notFound()
-  const [{ data: setters }, { data: triagers }, { data: reasons }, { data: lead }, { data: sources }] = await Promise.all([
+  const [{ data: setters }, { data: triagers }, { data: reasons }, { data: lead }, { data: sources }, { data: otherClosers }] = await Promise.all([
     supabase.from('reps').select('id, name').overlaps('roles', ['setter', 'dm_setter']).order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['triager']).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
@@ -59,6 +60,7 @@ export default async function EditCall({
       ? supabase.from('leads').select('call_time, group_chat_done, handoff_in_drive, notes, booked_on, booker:reps!leads_booked_by_fkey(name)').eq('id', call.lead_id).maybeSingle()
       : Promise.resolve({ data: null }),
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
+    supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).neq('id', call.closer_id).order('name'),
   ])
   const info = lead as unknown as { call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; notes: string | null; booked_on: string; booker: { name: string } | null } | null
 
@@ -86,6 +88,25 @@ export default async function EditCall({
           </div>
         )}
         <CallForm action={updateCall} setters={setters ?? []} triagers={triagers ?? []} reasons={reasons ?? []} sources={sources ?? []} date={call.report_date} call={call} lockAttribution submitLabel="Save changes" />
+        {!call.outcome && call.pipeline_id && (otherClosers ?? []).length > 0 && (
+          <details className="card" id="transfer">
+            <summary>Transfer this lead to another closer</summary>
+            <form action={transferLead} className="stack">
+              <input type="hidden" name="pipeline_id" value={call.pipeline_id} />
+              <input type="hidden" name="name" value={call.prospect_name} />
+              <input type="hidden" name="back" value="/calls" />
+              <label>
+                Hand this lead to
+                <select name="closer_id" required defaultValue="">
+                  <option value="" disabled>Pick a closer</option>
+                  {otherClosers!.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+              <p className="muted small">The lead, this call and any follow-up move to them and leave your list.</p>
+              <button className="secondary">Transfer lead</button>
+            </form>
+          </details>
+        )}
       </main>
     </>
   )

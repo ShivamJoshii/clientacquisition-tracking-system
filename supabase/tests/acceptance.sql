@@ -920,4 +920,46 @@ reset role;
 select assert_eq('A closed downsell is a win on the pipeline', stage_of('Dawn Downsell'), 'won/Tia Triager');
 select assert_eq('and keeps the cash collected', (select downsell_cash from triage_calls where prospect_name = 'Dawn Downsell'), 1500::numeric);
 
+-- Closers hand leads to each other
+select login('tia@example.com');
+set role authenticated;
+insert into leads (name, call_time, booked_by, booked_role, closer_id, booked_on, call_date)
+select 'Hal Handover', '10:00', current_rep_id(), 'triager', id, team_today(), team_today() from reps where email = 'cara@example.com';
+reset role;
+select login('cole@example.com');
+set role authenticated;
+select expect_error('A closer cannot take or move a lead that is not theirs',
+  $$select pipeline_transfer((select id from pipeline where name = 'Hal Handover'), current_rep_id())$$);
+reset role;
+select login('sam@example.com');
+set role authenticated;
+select expect_error('A setter cannot transfer a closer''s lead',
+  $$select pipeline_transfer((select id from pipeline where name = 'Hal Handover'), (select id from reps where email = 'cole@example.com'))$$);
+reset role;
+select login('cara@example.com');
+set role authenticated;
+select expect_error('A lead can only be handed to a closer',
+  $$select pipeline_transfer((select id from pipeline where name = 'Hal Handover'), (select id from reps where email = 'sam@example.com'))$$);
+select pipeline_transfer((select id from pipeline where name = 'Hal Handover'), (select id from reps where email = 'cole@example.com'));
+reset role;
+select assert_eq('A closer hands their booked lead to another closer', stage_of('Hal Handover'), 'booked/Cole Closer');
+select assert_eq('The booked call moves with it',
+  (select r.name from closer_calls c join reps r on r.id = c.closer_id where c.prospect_name = 'Hal Handover' and c.outcome is null), 'Cole Closer');
+select assert_eq('and so does the lead', (select r.name from leads l join reps r on r.id = l.closer_id where l.name = 'Hal Handover'), 'Cole Closer');
+select assert_eq('The handoff log says who handed it over',
+  (select reason from pipeline_moves m join pipeline p on p.id = m.pipeline_id where p.name = 'Hal Handover' order by m.at desc, m.id desc limit 1), 'Handed over to Cole Closer by Cara Closer');
+select login('cole@example.com');
+set role authenticated;
+update closer_calls set outcome = 'pitched_not_closed', ghl_updated = true where prospect_name = 'Hal Handover' and outcome is null;
+select pipeline_transfer((select id from pipeline where name = 'Hal Handover'), (select id from reps where email = 'cara@example.com'));
+reset role;
+select assert_eq('A qualified lead can be handed back too', stage_of('Hal Handover'), 'closer/Cara Closer');
+select login('cara@example.com');
+set role authenticated;
+select expect_error('Outside a transfer a closer still cannot move a call to another closer',
+  $$update closer_calls set closer_id = (select id from reps where email = 'cole@example.com') where prospect_name = 'Dev Deposit'$$);
+insert into closer_eod (closer_id, report_date, cash_collected, notes) values (current_rep_id(), team_today() - 2, 750, 'Instalment from an old deal')
+on conflict (closer_id, report_date) do nothing;
+reset role;
+
 \echo 'All acceptance tests passed.'
