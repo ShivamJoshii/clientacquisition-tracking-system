@@ -1,3 +1,5 @@
+import { OUTCOMES } from '@/lib/outcomes'
+
 // Sends each saved EOD and each closer call outcome to Make, which posts it in #eod or #eoc
 // in the same format as the old Airtable forms. Discord only: nothing here touches GHL.
 //
@@ -26,7 +28,7 @@ export function appLink(path: string) {
   return site ? `${site}${path}` : undefined
 }
 
-export const notifyEod = (body: Payload & { role: 'setter' | 'dm_setter' | 'triager'; name: string; date: string }) =>
+export const notifyEod = (body: Payload & { role: 'setter' | 'dm_setter' | 'triager' | 'closer'; name: string; date: string }) =>
   send(process.env.MAKE_EOD_WEBHOOK_URL, body)
 
 export const notifyEoc = (body: Payload & { prospect: string; outcome: string }) =>
@@ -67,5 +69,28 @@ export async function eocBody(
     ghl_updated: v.ghl_updated == null ? undefined : v.ghl_updated ? 'Yes' : 'Not yet',
     notes: v.notes,
     link: appLink(callId ? `/calls/${callId}` : `/calls?date=${date}`),
+  }
+}
+
+/** A closer's #eod payload: calls on the calendar that day, how many ended in each outcome, and the cash. */
+export function closerEodBody(
+  name: string,
+  date: string,
+  calls: { outcome: string | null; cash_collected: number | null }[],
+  otherCash: number | null,
+  notes: string | null,
+) {
+  const n = (outcome: string | null) => calls.filter((c) => c.outcome === outcome).length
+  const cash = calls.reduce((sum, c) => sum + Number(c.cash_collected ?? 0), otherCash ?? 0)
+  return {
+    role: 'closer' as const,
+    name,
+    date,
+    calls_on_calendar: calls.length,
+    ...Object.fromEntries(OUTCOMES.map((o) => [o.value, n(o.value)])),
+    pending: n(null),
+    cash_collected: cash.toLocaleString('en-US'),
+    notes,
+    link: appLink(`/calls?date=${date}`),
   }
 }
