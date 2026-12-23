@@ -13,7 +13,7 @@ import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import CallForm from '@/components/CallForm'
 import CallSearch from '@/components/CallSearch'
-import { eocBody, notifyEoc } from '@/lib/notify'
+import { closerEodBody, eocBody, notifyEoc, notifyEod } from '@/lib/notify'
 
 async function addCall(formData: FormData) {
   'use server'
@@ -66,9 +66,16 @@ async function confirmEod(formData: FormData) {
   const cashRaw = String(formData.get('eod_cash') ?? '').trim()
   if (cashRaw && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) redirect(`/calls?${q({ date: from, error: 'Cash collected must be a number.' })}`)
   const notes = String(formData.get('eod_notes') ?? '').trim() || null
-  const { error } = await supabase
+  const eodCash = cashRaw ? Number(cashRaw) : null
+  const { data: saved, error } = await supabase
     .from('closer_eod')
-    .upsert({ closer_id: rep.id, report_date: date, cash_collected: cashRaw ? Number(cashRaw) : null, notes }, { onConflict: 'closer_id,report_date', ignoreDuplicates: true })
+    .upsert({ closer_id: rep.id, report_date: date, cash_collected: eodCash, notes }, { onConflict: 'closer_id,report_date', ignoreDuplicates: true })
+    .select('report_date')
+  // Posts to #eod once per day: confirming a day that is already confirmed saves nothing and returns no row.
+  if (!error && saved?.length) {
+    const { data: calls } = await supabase.from('closer_calls').select('outcome, cash_collected').eq('closer_id', rep.id).eq('report_date', date)
+    await notifyEod(closerEodBody(rep.name, date, calls ?? [], eodCash, notes))
+  }
   redirect(`/calls?${q(error ? { date: from, error: error.message } : { date: from, ok: `EOD saved for ${prettyDate(date)}. Thanks!` })}`)
 }
 
