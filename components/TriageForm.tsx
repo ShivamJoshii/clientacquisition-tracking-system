@@ -1,6 +1,8 @@
 'use client'
 import { useState } from 'react'
 import { TRIAGE_NOTE } from '@/lib/notes'
+import BookedPicker from '@/components/BookedPicker'
+import type { BookedCall } from '@/lib/booked'
 import { TRIAGE_OUTCOMES } from '@/lib/triage'
 
 type Person = { id: string; name: string }
@@ -11,19 +13,22 @@ type Props = {
   sources: Person[]
   closers: Person[]
   reasons: Person[]
+  bookings?: BookedCall[]
 }
 
 // One triage call: who it was, where they came from and what happened. The extra fields
 // depend on the outcome, the same way the closer's call form works.
-export default function TriageForm({ action, date, maxDate, sources, closers, reasons }: Props) {
+export default function TriageForm({ action, date, maxDate, sources, closers, reasons, bookings }: Props) {
   const [outcome, setOutcome] = useState('')
   return (
     <form action={action} className="card stack" id="add-triage">
       <input type="hidden" name="date" value={date} />
-      <label>
-        Prospect name
-        <input name="prospect_name" required maxLength={200} autoComplete="off" placeholder="Full name" />
-      </label>
+      <BookedPicker calls={bookings ?? []}>
+        <label>
+          Prospect name
+          <input name="prospect_name" required maxLength={200} autoComplete="off" placeholder="Full name" />
+        </label>
+      </BookedPicker>
       <label>
         Source
         <select name="source_id" required defaultValue="">

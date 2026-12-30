@@ -13,6 +13,7 @@ import Flash from '@/components/Flash'
 import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import TriageForm from '@/components/TriageForm'
+import { bookedList, readBooked } from '@/lib/booked'
 import { appLink, callNotes, notifyEod } from '@/lib/notify'
 
 const back = (date: string, p: Record<string, string> = {}) => redirect(`/triager?${q({ date, ...p })}`)
@@ -23,9 +24,13 @@ async function addTriage(formData: FormData) {
   'use server'
   const { supabase, rep } = await requireRep('triager')
   const today = await getToday()
-  const date = dateField(formData, 'date', today) ?? today
+  const from = dateField(formData, 'date', today) ?? today
+  const { booking, error: gone } = await readBooked(supabase, 'triage', formData)
+  if (gone) back(from, { error: gone })
+  // A picked call belongs to the day it was booked for; one that happened early lands on today.
+  const date = booking ? (booking.day > today ? today : booking.day) : from
   const parsed = readTriage(formData)
-  if (parsed.error) back(date, { error: parsed.error })
+  if (parsed.error) back(from, { error: parsed.error })
   const v = parsed.values!
   let lead_id: string | null = null
   if (v.outcome === 'pushed') {
@@ -40,7 +45,7 @@ async function addTriage(formData: FormData) {
     if (error) back(date, { error: error.message })
     lead_id = data!.id
   }
-  const { error } = await supabase.from('triage_calls').insert({ ...v, triager_id: rep.id, report_date: date, lead_id })
+  const { error } = await supabase.from('triage_calls').insert({ ...v, triager_id: rep.id, report_date: date, lead_id, booking_id: booking?.booking_id ?? null })
   if (error) {
     // Do not leave a booked lead behind when the call itself could not be saved.
     if (lead_id) await supabase.from('leads').delete().eq('id', lead_id)
@@ -139,7 +144,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
   const { supabase, rep } = await requireRep('triager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
-  const [{ data: rows }, { data: entry }, { data: sources }, { data: closers }, { data: reasons }] = await Promise.all([
+  const [{ data: rows }, { data: entry }, { data: sources }, { data: closers }, { data: reasons }, { data: bookings }] = await Promise.all([
     supabase
       .from('triage_calls')
       .select('id, prospect_name, outcome, follow_up_date, ghl_updated, notes, submitted_at, source:lead_sources(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name), ' +
@@ -151,6 +156,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
+    supabase.rpc('my_booked_calls', { p_kind: 'triage' }),
   ])
   // Downsell calls this triager booked: the ones still waiting for a result, plus recent results.
   const { data: ds } = await supabase
@@ -310,7 +316,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
         <h2>Add a triage call</h2>
         <p className="muted small">One entry per call, right after it happens. Your totals for the day are counted from these.</p>
         <TriageForm action={addTriage} date={date} maxDate={addDays(date, 365)} sources={sources ?? []}
-          closers={closers ?? []} reasons={reasons ?? []} key={`${date}-${calls.length}`} />
+          closers={closers ?? []} reasons={reasons ?? []} bookings={bookedList(bookings, today, settings.time_zone)} key={`${date}-${calls.length}`} />
       </main>
     </>
   )

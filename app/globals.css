@@ -431,3 +431,33 @@ td.eod-note { max-width: 28rem; }
 .owed-row button { width: auto; flex: none; margin: 0; }
 #eod-owed li { background: var(--card); border: 1px solid var(--line, rgba(0,0,0,.08)); border-radius: 12px; }
 .status-pills { margin-bottom: 1rem; }
+
+/* Booked call picker: a field that opens a searchable list of the rep's booked calls */
+.picker { position: relative; display: flex; flex-direction: column; gap: .35rem; }
+.picker-label { font-weight: 500; font-size: .875rem; }
+.picker-must { position: absolute; left: 50%; top: 4.2rem; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.picker .picker-field, .picker .picker-field:hover { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 48px; padding: .6rem .8rem; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--card); color: var(--muted); font-size: 1rem; font-weight: 400; text-align: left; transform: none; box-shadow: none; }
+.picker .picker-field:hover { border-color: color-mix(in oklab, var(--ink) 40%, transparent); }
+.picker .picker-field[aria-expanded=true] { border-color: var(--action); box-shadow: 0 0 0 3px color-mix(in oklab, var(--action) 22%, transparent); }
+.picker-field svg { flex: none; }
+.picker-field svg:last-child { margin-left: auto; transition: transform var(--m-in) var(--m-ease); }
+.picker-field[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.picker-panel { position: absolute; left: 0; right: 0; top: calc(100% + .4rem); z-index: 12; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); box-shadow: 0 16px 40px color-mix(in oklab, var(--ink) 18%, transparent); }
+.picker-search { display: flex; align-items: center; gap: .6rem; padding: .25rem .9rem; border-bottom: 1px solid var(--line); color: var(--muted); }
+.picker-search svg { flex: none; }
+.picker-search input, .picker-search input:hover, .picker-search input:focus-visible { flex: 1; min-height: 44px; padding: 0; border: 0; box-shadow: none; background: none; color: var(--ink); }
+.picker-list { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; padding: .35rem; }
+.picker-row { display: grid; grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr); gap: .35rem 1rem; padding: .7rem .75rem; border-radius: var(--r-sm); cursor: pointer; }
+.picker-row.on { background: var(--fill); }
+.picker-top { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-width: 0; }
+.picker-top strong { font-weight: 600; overflow-wrap: anywhere; }
+.picker-cell { min-width: 0; font-size: .875rem; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-must:user-invalid ~ .picker-field { border-color: var(--err); box-shadow: 0 0 0 3px color-mix(in oklab, var(--err) 18%, transparent); }
+.picker-cell small { display: block; color: var(--muted); font-size: .75rem; }
+.picker-none { margin: 0; padding: 1.25rem .75rem; color: var(--muted); text-align: center; }
+.picker .picker-other, .picker .picker-other:hover { display: block; width: 100%; min-height: 48px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--card); color: var(--action); font-size: .9375rem; font-weight: 500; transform: none; box-shadow: none; }
+.picker .picker-other:hover, .picker .picker-other:focus-visible { background: var(--fill); }
+.picker-chosen { border: 1px solid color-mix(in oklab, var(--action) 45%, transparent); border-radius: var(--r-sm); background: color-mix(in oklab, var(--action) 5%, var(--card)); }
+.picker-chosen .picker-row { cursor: default; }
+.picker .link { align-self: flex-start; }
+@media (max-width: 480px) { .picker-row { grid-template-columns: minmax(0, 1fr); gap: .15rem; } .picker-cell small { display: none; } .picker-cell + .picker-cell { color: var(--muted); } }
