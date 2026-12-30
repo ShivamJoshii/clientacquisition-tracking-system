@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDays, prettyDate } from '@/lib/dates'
 import { money } from '@/lib/format'
 import { COMPLETED_OUTCOMES, outcomeLabel } from '@/lib/outcomes'
+import { isDm } from '@/lib/credit'
 import { allRows } from '@/lib/rows'
 import { triageLabel } from '@/lib/triage'
 
@@ -37,9 +38,9 @@ const STAGE: Record<string, string> = { lost: 'Lost', dropped: 'Lost, no contact
 export default async function CallStatus({ supabase, sp, range, rangeParams, today }: {
   supabase: SupabaseClient; sp: Record<string, string>; range: { from: string; to: string }; rangeParams: Record<string, string>; today: string
 }) {
-  const closerCols = 'id, prospect_name, report_date, outcome, notes, cash_collected, next_call_date, source_id, closer_id, setter_id, triager_id, ' +
+  const closerCols = 'id, prospect_name, report_date, outcome, notes, cash_collected, next_call_date, source_id, closer_id, setter_id, dm_setter_id, triager_id, ' +
     'source:lead_sources(name), reason:dq_reasons(name), pipeline:pipeline!closer_calls_pipeline_id_fkey(stage), closer:reps!closer_calls_closer_id_fkey(name), ' +
-    'setter:reps!closer_calls_setter_id_fkey(name), triager:reps!closer_calls_triager_id_fkey(name)'
+    'setter:reps!closer_calls_setter_id_fkey(name, roles), dm:reps!closer_calls_dm_setter_id_fkey(name), triager:reps!closer_calls_triager_id_fkey(name)'
   const [mine, later, triage, { data: sources }] = await Promise.all([
     allRows<any>((a, b) => supabase.from('closer_calls').select(closerCols) // eslint-disable-line @typescript-eslint/no-explicit-any
       .gte('report_date', range.from).lte('report_date', range.to).order('id').range(a, b)),
@@ -61,7 +62,8 @@ export default async function CallStatus({ supabase, sp, range, rangeParams, tod
     calls.push({
       id: c.id, type: 'closer', prospect_name: c.prospect_name, report_date: c.report_date, outcome: c.outcome, notes: c.notes,
       cash: c.cash_collected, next: c.next_call_date, reason: c.reason, source: c.source, source_id: c.source_id, stage: c.pipeline?.stage ?? null,
-      people: [...who(c.closer_id, c.closer, 'Closer'), ...who(c.setter_id, c.setter, 'Setter'), ...who(c.triager_id, c.triager, 'Triager')],
+      people: [...who(c.closer_id, c.closer, 'Closer'), ...who(c.triager_id, c.triager, 'Triager'),
+        ...who(c.setter_id, c.setter, isDm(c.setter?.roles) ? 'DM setter' : 'Phone setter'), ...who(c.dm_setter_id, c.dm, 'DM setter')],
       inRange: c.report_date >= range.from && c.report_date <= range.to,
     })
   }

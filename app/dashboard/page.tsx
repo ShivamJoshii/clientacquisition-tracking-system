@@ -147,7 +147,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </div>
         {o && (
           <p className="muted small">
-            {num(o.calls_pending)} call(s) pending an outcome · {num(o.unassigned_calls)} unassigned call(s), counted in
+            {num(o.calls_pending)} call(s) pending an outcome · {num(o.unassigned_calls)} call(s) with nobody credited, counted in
             the totals above · Triage: {num(o.triage_on_calendar)} on calendar, {num(o.triage_held)} held,{' '}
             {num(o.triage_no_shows)} no-shows, {num(o.triage_pushed)} pushed, {num(o.triage_dqs)} DQ
           </p>
@@ -315,7 +315,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           they added. Call outcomes come from what closers report, attributed to the setter
           they picked. Sets booked in this range are not the denominator for these outcomes. No-show and cancellation
           rates use reported eligible appointments (any outcome except Rescheduled); DQ rate uses all calls with a
-          reported outcome. Pending calls are excluded from rates.
+          reported outcome. Pending calls are excluded from rates. Unassigned is calls with no setter and no triager; a
+          triager&apos;s calls are on the Triagers tab. A DM setter who shares a call counts it too.
         </p>
       </>
     )

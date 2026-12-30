@@ -131,7 +131,7 @@ async function confirmEod(formData: FormData) {
 type Call = {
   id: string; prospect_name: string; outcome: string; follow_up_date: string | null; ghl_updated: boolean | null; notes: string | null; submitted_at: string
   source: { name: string } | null; setter: { name: string } | null; reason: { name: string } | null
-  lead: { id: string; call_date: string; call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null } | null
+  lead: { id: string; call_date: string; call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null; dm: { name: string } | null } | null
 }
 
 export default async function TriageCalls({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -139,11 +139,11 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
   const { supabase, rep } = await requireRep('triager')
   const [today, settings] = await Promise.all([getToday(), getSettings()])
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today
-  const [{ data: rows }, { data: entry }, { data: sources }, { data: closers }, { data: reasons }] = await Promise.all([
+  const [{ data: rows }, { data: entry }, { data: sources }, { data: closers }, { data: reasons }, { data: dms }] = await Promise.all([
     supabase
       .from('triage_calls')
       .select('id, prospect_name, outcome, follow_up_date, ghl_updated, notes, submitted_at, source:lead_sources(name), setter:reps!triage_calls_setter_id_fkey(name), reason:dq_reasons(name), ' +
-        'lead:leads(id, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name))')
+        'lead:leads(id, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name), dm:reps!leads_dm_setter_id_fkey(name))')
       .eq('triager_id', rep.id)
       .eq('report_date', date)
       .order('submitted_at'),
@@ -151,6 +151,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
+    supabase.from('reps').select('id, name').contains('roles', ['dm_setter']).eq('active', true).order('name'),
   ])
   // Downsell calls this triager booked: the ones still waiting for a result, plus recent results.
   const { data: ds } = await supabase
@@ -204,6 +205,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
                         {c.reason && ` · ${c.reason.name}`}
                         {c.follow_up_date && ` · Downsell call on ${prettyDate(c.follow_up_date)}`}
                         {c.lead && ` · With ${c.lead.closer?.name ?? 'a closer'} on ${prettyDate(c.lead.call_date)}${c.lead.call_time ? `, ${prettyTime(c.lead.call_time)}` : ''}`}
+                        {c.lead?.dm && ` · DM setter: ${c.lead.dm.name}`}
                         {' · '}{time(c.submitted_at, settings.time_zone)}
                       </span>
                       {c.notes && <span className="small muted">{c.notes}</span>}
@@ -310,7 +312,7 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
         <h2>Add a triage call</h2>
         <p className="muted small">One entry per call, right after it happens. Your totals for the day are counted from these.</p>
         <TriageForm action={addTriage} date={date} maxDate={addDays(date, 365)} sources={sources ?? []}
-          closers={closers ?? []} reasons={reasons ?? []} key={`${date}-${calls.length}`} />
+          closers={closers ?? []} dms={dms ?? []} reasons={reasons ?? []} key={`${date}-${calls.length}`} />
       </main>
     </>
   )

@@ -21,7 +21,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
   let query = supabase
     .from('leads')
     .select(
-      'id, name, call_time, group_chat_done, handoff_in_drive, notes, booked_on, call_date, booked_role, booked_by, closer_id, source_id, ' +
+      'id, name, call_time, group_chat_done, handoff_in_drive, notes, booked_on, call_date, booked_role, booked_by, closer_id, source_id, dm:reps!leads_dm_setter_id_fkey(name), ' +
         'source:lead_sources(name), booker:reps!leads_booked_by_fkey(name), closer:reps!leads_closer_id_fkey(name), ' +
         'calls:closer_calls(id, report_date, outcome, follow_up_of, notes, reason:dq_reasons(name))',
     )
@@ -30,16 +30,16 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
     .order('booked_on', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(500)
-  if (sp.booker) query = query.eq('booked_by', sp.booker)
+  if (/^[0-9a-f-]{36}$/i.test(sp.booker ?? '')) query = query.or(`booked_by.eq.${sp.booker},dm_setter_id.eq.${sp.booker}`)
   if (sp.closer) query = query.eq('closer_id', sp.closer)
   if (search) query = query.ilike('name', `%${search.replace(/[%_\\]/g, '\\$&')}%`)
 
   // Calls a closer typed in by hand have no lead behind them. They are listed here too, so every
   // prospect the team spoke to is on one page.
   const callCols =
-    'id, prospect_name, report_date, outcome, follow_up_of, notes, closer_id, setter_id, triager_id, ' +
+    'id, prospect_name, report_date, outcome, follow_up_of, notes, closer_id, setter_id, dm_setter_id, triager_id, ' +
     'source:lead_sources(name), closer:reps!closer_calls_closer_id_fkey(name), setter:reps!closer_calls_setter_id_fkey(name), ' +
-    'triager:reps!closer_calls_triager_id_fkey(name), reason:dq_reasons(name)'
+    'dm:reps!closer_calls_dm_setter_id_fkey(name), triager:reps!closer_calls_triager_id_fkey(name), reason:dq_reasons(name)'
   let manual = supabase
     .from('closer_calls')
     .select(callCols)
@@ -49,7 +49,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
     .lte('report_date', to)
     .order('report_date', { ascending: false })
     .limit(500)
-  if (/^[0-9a-f-]{36}$/i.test(sp.booker ?? '')) manual = manual.or(`setter_id.eq.${sp.booker},triager_id.eq.${sp.booker}`)
+  if (/^[0-9a-f-]{36}$/i.test(sp.booker ?? '')) manual = manual.or(`setter_id.eq.${sp.booker},dm_setter_id.eq.${sp.booker},triager_id.eq.${sp.booker}`)
   if (sp.closer) manual = manual.eq('closer_id', sp.closer)
   if (search) manual = manual.ilike('prospect_name', `%${search.replace(/[%_\\]/g, '\\$&')}%`)
 
@@ -172,6 +172,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                       <td>
                         <Link href={`/dashboard/rep/${l.booked_by}`}>{l.booker?.name}</Link>{' '}
                         <span className="small muted">{roleLabel(l.booked_role)}</span>
+                        {l.dm?.name && <div className="small muted">DM setter: {l.dm.name}</div>}
                       </td>
                       <td className="nowrap">{prettyDate(l.booked_on)}</td>
                       <td><Link href={`/dashboard/rep/${l.closer_id}`}>{l.closer?.name}</Link></td>
@@ -185,7 +186,8 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                   )
                 })}
                 {manualRows.map(({ call: c, now }) => {
-                  const by = c.setter ? { id: c.setter_id, name: c.setter.name } : c.triager ? { id: c.triager_id, name: c.triager.name } : null
+                  const by = c.triager ? { id: c.triager_id, name: c.triager.name } : c.setter ? { id: c.setter_id, name: c.setter.name } : null
+                  const dm = c.dm?.name ?? (c.triager ? c.setter?.name : null)
                   return (
                     <tr key={c.id} className="by-closer">
                       <td>
@@ -197,6 +199,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                         {by ? (
                           <>
                             <Link href={`/dashboard/rep/${by.id}`}>{by.name}</Link> <span className="small muted">per closer</span>
+                            {dm && <div className="small muted">DM setter: {dm}</div>}
                           </>
                         ) : (
                           <span className="muted">Nobody credited</span>

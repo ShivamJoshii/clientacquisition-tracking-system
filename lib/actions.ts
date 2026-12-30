@@ -2,6 +2,7 @@
 import { redirect } from 'next/navigation'
 import { getToday, requireRep } from '@/lib/auth'
 import { dateField } from '@/lib/form'
+import { fromStored, SLOT_LABEL, toStored, type Slot } from '@/lib/credit'
 import { readLead } from '@/lib/leads'
 
 function safeBack(path: string) {
@@ -14,19 +15,28 @@ function withMsg(path: string, key: 'ok' | 'error', msg: string) {
   return url.pathname + url.search
 }
 
-// Manager-only: corrects the setter or triager on an existing call (edits the row, never duplicates it).
+// Manager-only: corrects who brought a call in (edits the row, never duplicates it). Picking a
+// triager takes the phone setter off and the other way round, because a call never has both.
 export async function reassign(formData: FormData) {
   const { supabase } = await requireRep('manager')
   const back = safeBack(String(formData.get('back') ?? '/dashboard'))
   const id = String(formData.get('call_id'))
-  const field = formData.get('field') === 'triager_id' ? 'triager_id' : 'setter_id'
-  const person = String(formData.get('person_id') ?? '')
-  const { error } = await supabase
-    .from('closer_calls')
-    .update({ [field]: person === '' ? null : person })
-    .eq('id', id)
-  const label = field === 'triager_id' ? 'Triager' : 'Setter'
-  redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message : `${label} attribution updated.`))
+  const slot = (['phone', 'dm', 'triager'] as Slot[]).find((x) => x === formData.get('slot'))
+  if (!slot) redirect(withMsg(back, 'error', 'Pick who to change.'))
+  const person = String(formData.get('person_id') ?? '') || null
+  const [{ data: call }, { data: dms }] = await Promise.all([
+    supabase.from('closer_calls').select('setter_id, dm_setter_id, triager_id').eq('id', id).maybeSingle(),
+    supabase.from('reps').select('id').contains('roles', ['dm_setter']),
+  ])
+  if (!call) redirect(withMsg(back, 'error', 'That call no longer exists.'))
+  const credit = fromStored(call, new Set((dms ?? []).map((d) => d.id)))
+  credit[slot] = person
+  const other = slot === 'triager' ? 'phone' : slot === 'phone' ? 'triager' : null
+  const removed = person && other && credit[other] ? other : null
+  if (removed) credit[removed] = null
+  const { error } = await supabase.from('closer_calls').update(toStored(credit)).eq('id', id)
+  redirect(withMsg(back, error ? 'error' : 'ok', error ? error.message
+    : `${SLOT_LABEL[slot]} updated.${removed ? ` The ${SLOT_LABEL[removed].toLowerCase()} was taken off, because a call never has both.` : ''}`))
 }
 
 const LEAD_HOME = { setter: '/setter', dm_setter: '/dm', triager: '/triager' } as const

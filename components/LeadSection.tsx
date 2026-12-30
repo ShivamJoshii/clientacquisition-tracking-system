@@ -8,20 +8,23 @@ type Props = { supabase: SupabaseClient; repId: string; role: 'setter' | 'dm_set
 // The leads a setter or triager booked on a day, and the form to add one.
 // The "booked" number on the EOD is counted from this list.
 export default async function LeadSection({ supabase, repId, role, date, expected, step }: Props) {
-  const [{ data: leads }, { data: closers }, { data: sources }] = await Promise.all([
+  const [{ data: leads }, { data: closers }, { data: sources }, { data: dmSetters }] = await Promise.all([
     supabase
       .from('leads')
-      .select('id, name, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name), source:lead_sources(name)')
+      .select('id, name, call_date, call_time, group_chat_done, handoff_in_drive, closer:reps!leads_closer_id_fkey(name), source:lead_sources(name), dm:reps!leads_dm_setter_id_fkey(name)')
       .eq('booked_by', repId)
       .eq('booked_on', date)
       .eq('booked_role', role)
       .order('created_at'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).order('name'),
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
+    // A phone setter can book a lead a DM setter started; both get credit.
+    role === 'dm_setter' ? Promise.resolve({ data: [] }) : supabase.from('reps').select('id, name').contains('roles', ['dm_setter']).eq('active', true).order('name'),
   ])
+  const dms = (dmSetters ?? []) as { id: string; name: string }[]
   const rows = (leads ?? []) as unknown as {
     id: string; name: string; call_date: string; call_time: string | null
-    group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null; source: { name: string } | null
+    group_chat_done: boolean; handoff_in_drive: boolean; closer: { name: string } | null; source: { name: string } | null; dm: { name: string } | null
   }[]
   const FLAGS = [
     { key: 'handoff_done', label: 'Handoff done and WhatsApp group chat created' },
@@ -61,6 +64,7 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
                 <span className="small muted">
                   Closer: {l.closer?.name} · Call {prettyDate(l.call_date)}{l.call_time && `, ${prettyTime(l.call_time)}`}
                   {l.source?.name && ` · Source: ${l.source.name}`}
+                  {l.dm?.name && ` · DM setter: ${l.dm.name}`}
                 </span>
                 <form action={deleteLead}>
                   <input type="hidden" name="lead_id" value={l.id} />
@@ -107,6 +111,15 @@ export default async function LeadSection({ supabase, repId, role, date, expecte
               {sources!.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
+            </select>
+          </label>
+        )}
+        {dms.length > 0 && (
+          <label>
+            Did a DM setter start this lead?
+            <select name="dm_setter_id" defaultValue="">
+              <option value="">No</option>
+              {dms.map((d) => <option key={d.id} value={d.id}>Yes, {d.name}</option>)}
             </select>
           </label>
         )}

@@ -9,6 +9,8 @@ One mobile-friendly web app where setters, triagers and closers file their end-o
 
 Notes are required on setter and DM setter EODs, on every triage call and on every closer call that has a result. The question changes with the outcome, and a setter who reports more people who were a fit than sets is asked why. The questions are in `lib/notes.ts`.
 
+Who is credited on a call follows one rule: a triager and a phone setter are never on the same call, and a DM setter can share a call with either. The database refuses a call that breaks it, and picking one on a form closes the other. A phone setter or triager can name the DM setter who started a lead. Calls with neither a setter nor a triager are Unassigned.
+
 A person can hold several roles (for example triager and setter); managers assign roles on the Admin screen, and each person sees every form their roles allow. Setters and triagers are held accountable through the outcomes closers record against them. Every lead carries a source, picked from the Possible sources list on Admin.
 
 Stack: Next.js 16 (App Router) · Supabase (Postgres, email + password login, row level security) · Netlify.

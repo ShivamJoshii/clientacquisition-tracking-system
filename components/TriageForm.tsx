@@ -10,12 +10,13 @@ type Props = {
   maxDate: string
   sources: Person[]
   closers: Person[]
+  dms: Person[]
   reasons: Person[]
 }
 
 // One triage call: who it was, where they came from and what happened. The extra fields
 // depend on the outcome, the same way the closer's call form works.
-export default function TriageForm({ action, date, maxDate, sources, closers, reasons }: Props) {
+export default function TriageForm({ action, date, maxDate, sources, closers, dms, reasons }: Props) {
   const [outcome, setOutcome] = useState('')
   return (
     <form action={action} className="card stack" id="add-triage">
@@ -43,6 +44,15 @@ export default function TriageForm({ action, date, maxDate, sources, closers, re
       </label>
       {outcome === 'pushed' && (
         <>
+          {dms.length > 0 && (
+            <label>
+              Did a DM setter start this lead?
+              <select name="dm_setter_id" defaultValue="">
+                <option value="">No</option>
+                {dms.map((d) => <option key={d.id} value={d.id}>Yes, {d.name}</option>)}
+              </select>
+            </label>
+          )}
           <label>
             Closer
             <select name="closer_id" required defaultValue="">

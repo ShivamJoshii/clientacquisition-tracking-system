@@ -5,6 +5,7 @@ import { q } from '@/lib/form'
 import { outcomeLabel } from '@/lib/outcomes'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
+import { isDm, RULE } from '@/lib/credit'
 import AttributionForm from '@/components/AttributionForm'
 import { adminClient, changeLoginEmail, listLogins, MIN_PASSWORD, setLoginPassword } from '@/lib/supabase/admin'
 
@@ -118,7 +119,7 @@ async function savePipelineRules(formData: FormData) {
 }
 
 const FIELD: Record<string, string> = {
-  setter_id: 'Setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality (retired)',
+  setter_id: 'Setter', dm_setter_id: 'DM setter', triager_id: 'Triager', closer_id: 'Closer', rep_id: 'Rep', quality: 'Quality (retired)',
   must_change_password: 'Must change password', roles: 'Roles', outcome: 'Outcome', cash_collected: 'Cash',
   prospect_name: 'Prospect', report_date: 'Date', sets_booked: 'Sets', calls_on_calendar: 'On calendar',
   calls_held: 'Held', pushed_to_closer: 'Pushed', dq: 'DQ', source_id: 'Source', dq_reason_id: 'DQ reason',
@@ -237,7 +238,8 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
     supabase
       .from('closer_calls')
       .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome')
-      .or('setter_id.is.null,triager_id.is.null')
+      .is('setter_id', null)
+      .is('triager_id', null)
       .is('lead_id', null)
       .gte('report_date', addDays(today, -29))
       .order('report_date', { ascending: false })
@@ -259,8 +261,12 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
   }
   const loginStatus = (r: Row) =>
     !loginEmails ? '?' : !loginEmails.has(r.email.toLowerCase()) ? 'No login yet' : r.must_change_password ? 'Temporary password' : 'Password set'
-  const setters = (reps ?? []).filter((r: Row) => (r.roles.includes('setter') || r.roles.includes('dm_setter')) && r.active)
-  const triagers = (reps ?? []).filter((r: Row) => r.roles.includes('triager') && r.active)
+  const active = ((reps ?? []) as { id: string; name: string; roles: string[]; active: boolean }[]).filter((r) => r.active)
+  const team = {
+    phone: active.filter((r) => r.roles.includes('setter') && !isDm(r.roles)),
+    dm: active.filter((r) => isDm(r.roles)),
+    triager: active.filter((r) => r.roles.includes('triager')),
+  }
   const zones = Intl.supportedValuesOf('timeZone')
 
   return (
@@ -373,7 +379,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
           </table>
         </div>
 
-        <h2>Calls missing a setter or triager · last 30 days</h2>
+        <h2>Calls with nobody credited · last 30 days</h2>
         {unassigned?.length ? (
           <div className="scroll">
             <table>
@@ -383,8 +389,9 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
                   <th>Prospect</th>
                   <th>Closer</th>
                   <th>Outcome</th>
-                  <th>Setter responsible</th>
-                  <th>Triager responsible</th>
+                  <th>Triager</th>
+                  <th>Phone setter</th>
+                  <th>DM setter</th>
                 </tr>
               </thead>
               <tbody>
@@ -396,21 +403,18 @@ export default async function Admin({ searchParams }: { searchParams: Promise<Re
                     <td>
                       <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
                     </td>
-                    <td>
-                      <AttributionForm callId={c.id} personId={c.setter_id} people={setters} back="/admin" />
-                    </td>
-                    <td>
-                      <AttributionForm callId={c.id} field="triager_id" personId={c.triager_id} people={triagers} back="/admin" />
-                    </td>
+                    {(['triager', 'phone', 'dm'] as const).map((slot) => (
+                      <td key={slot}><AttributionForm callId={c.id} slot={slot} personId={null} people={team[slot]} back="/admin" /></td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         ) : (
-          <p className="muted">Every call in the last 30 days has a setter and a triager.</p>
+          <p className="muted">Every call in the last 30 days says who brought the prospect in.</p>
         )}
-        <p className="muted small">Some calls really have no triager; leave those as No triager. To correct a call that already has both, open the closer from the dashboard.</p>
+        <p className="muted small">{RULE} To correct a call that already has someone, open the closer from the dashboard.</p>
 
         <PickList list="lead_sources" title="Possible sources" items={sources ?? []}
           hint="Where a lead can come from. Setters, DM setters and triagers pick one for every lead they add, and closers for every call they add by hand. Add new ones here any time. Untick Active to retire a source without losing its history." />
