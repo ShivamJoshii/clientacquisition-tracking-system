@@ -77,6 +77,9 @@ select expect_error('Setter cannot file for a future date',
   $$update setter_eod set report_date = team_today() + 1$$);
 reset role;
 
+-- Pat and Ned below have a setter and a triager, like a call saved before the rule that the two
+-- are never on the same call. Sam holds the DM setter role for a moment so they can be saved.
+update reps set roles = '{setter,dm_setter}' where email = 'sam@example.com';
 -- Test 2: closer logs three calls. Closed Won + No-Show for setter A (Sam), Disqualified for setter B (Sid).
 select login('cara@example.com');
 set role authenticated;
@@ -89,6 +92,10 @@ from (values
   ('Ned Noshow',   'sam@example.com', 'tia@example.com', 'no_show',    999.00, 3),  -- cash and rating ignored: no call happened
   ('Dee Dq',       'sid@example.com', null,              'disqualified', null, 1)
 ) v(p, s, t, o, c, q);
+reset role;
+update reps set roles = '{setter}' where email = 'sam@example.com';
+select login('cara@example.com');
+set role authenticated;
 do $$ begin
   insert into closer_calls (closer_id, report_date, prospect_name, outcome) values (current_rep_id(), team_today(), 'No Rating', 'pitched_not_closed');
   raise exception 'undo';
@@ -277,7 +284,7 @@ select assert_eq('Triager quality: average rating (only rated calls)', (select a
 select assert_eq('Calls with no triager are shown on their own row', (select closer_calls from dash_triagers(team_today(), team_today()) where triager_id is null), 3::bigint);
 select assert_eq('Setter quality: Sid average rating (1 and 3)', (select avg_quality from dash_setters(team_today(), team_today()) where setter_name = 'Sid Setter'), 2.00::numeric);
 select assert_eq('Setter quality: Sid low-quality rate (1 of 2 rated <= 2)', (select low_quality_rate from dash_setters(team_today(), team_today()) where setter_name = 'Sid Setter'), 0.5000::numeric);
-update closer_calls set triager_id = (select id from reps where email = 'tia@example.com') where prospect_name = 'Dee Dq';
+update closer_calls set setter_id = null, triager_id = (select id from reps where email = 'tia@example.com') where prospect_name = 'Dee Dq';
 select assert_eq('Manager can correct triager attribution', (select closer_calls from dash_triagers(team_today(), team_today()) where triager_name = 'Tia Triager'), 3::bigint);
 update reps set roles = '{closer}' where email = 'cara@example.com';
 update reps set roles = '{closer,setter}' where email = 'cara@example.com';
@@ -961,5 +968,59 @@ select expect_error('Outside a transfer a closer still cannot move a call to ano
 insert into closer_eod (closer_id, report_date, cash_collected, notes) values (current_rep_id(), team_today() - 2, 750, 'Instalment from an old deal')
 on conflict (closer_id, report_date) do nothing;
 reset role;
+
+-- Who can be on a call: never a triager and a phone setter; a DM setter with either.
+insert into reps (name, email, roles) values ('Drew DM', 'drew@example.com', '{dm_setter}');
+create function rid(p text) returns uuid language sql security definer set search_path = public as $$ select id from reps where email = p $$;
+create function on_call(p text) returns text language sql security definer set search_path = public as $$
+  select concat_ws('/', coalesce(s.name, '-'), coalesce(d.name, '-'), coalesce(t.name, '-'))
+  from closer_calls c left join reps s on s.id = c.setter_id left join reps d on d.id = c.dm_setter_id left join reps t on t.id = c.triager_id
+  where c.prospect_name = p order by c.report_date desc, c.submitted_at desc limit 1 $$;
+select login('cara@example.com');
+set role authenticated;
+select expect_error('A triager and a phone setter cannot be on the same call',
+  $$insert into closer_calls (closer_id, report_date, prospect_name, setter_id, triager_id) values (current_rep_id(), team_today(), 'Rule Break', rid('sam@example.com'), rid('tia@example.com'))$$);
+insert into closer_calls (closer_id, report_date, prospect_name, setter_id, triager_id) values (current_rep_id(), team_today(), 'Dm Triager', rid('drew@example.com'), rid('tia@example.com'));
+insert into closer_calls (closer_id, report_date, prospect_name, setter_id, dm_setter_id) values (current_rep_id(), team_today(), 'Dm Phone', rid('sam@example.com'), rid('drew@example.com'));
+insert into closer_calls (closer_id, report_date, prospect_name, dm_setter_id) values (current_rep_id(), team_today(), 'Dm Only', rid('drew@example.com'));
+insert into closer_calls (closer_id, report_date, prospect_name, triager_id) values (current_rep_id(), team_today(), 'Triager Only', rid('tia@example.com'));
+select expect_error('The DM setter slot is only for DM setters',
+  $$insert into closer_calls (closer_id, report_date, prospect_name, dm_setter_id) values (current_rep_id(), team_today(), 'Bad Dm', rid('sam@example.com'))$$);
+select expect_error('A closer cannot change the DM setter on a saved call',
+  $$update closer_calls set dm_setter_id = null where prospect_name = 'Dm Phone'$$);
+update closer_calls set outcome = 'cancelled' where prospect_name = 'Pat Prospect';
+reset role;
+select assert_eq('DM setter with a triager', on_call('Dm Triager'), 'Drew DM/-/Tia Triager');
+select assert_eq('DM setter with a phone setter', on_call('Dm Phone'), 'Sam Setter/Drew DM/-');
+select assert_eq('DM setter alone is the setter responsible', on_call('Dm Only'), 'Drew DM/-/-');
+select assert_eq('With a DM setter and a triager, the triager is the one who booked it',
+  (select r.name || '/' || p.booked_role from pipeline p join reps r on r.id = p.booked_by where p.name = 'Dm Triager'), 'Tia Triager/triager');
+select login('maya@example.com');
+set role authenticated;
+select assert_eq('The DM setter is credited with all three calls',
+  (select calls_attributed from dash_dm_setters(team_today(), team_today()) where setter_name = 'Drew DM'), 3::bigint);
+select assert_eq('Unassigned counts only calls with nobody credited',
+  (select unassigned_calls from dash_overview(team_today(), team_today())),
+  (select count(*) from closer_calls where report_date = team_today() and setter_id is null and triager_id is null));
+select assert_eq('The Unassigned row matches it',
+  (select calls_attributed from dash_setters(team_today(), team_today()) where setter_id is null),
+  (select unassigned_calls from dash_overview(team_today(), team_today())));
+reset role;
+-- Leads carry the DM setter who started them onto the closer's call.
+insert into leads (name, closer_id, call_date, booked_by, booked_role, booked_on, dm_setter_id) values
+  ('Lead Via Triager', rid('cara@example.com'), team_today(), rid('tia@example.com'), 'triager', team_today(), rid('drew@example.com')),
+  ('Lead Via Phone', rid('cara@example.com'), team_today(), rid('sam@example.com'), 'setter', team_today(), rid('drew@example.com')),
+  ('Lead No Dm', rid('cara@example.com'), team_today(), rid('tia@example.com'), 'triager', team_today(), null);
+select assert_eq('A triager books a lead a DM setter started', on_call('Lead Via Triager'), 'Drew DM/-/Tia Triager');
+select assert_eq('A phone setter books a lead a DM setter started', on_call('Lead Via Phone'), 'Sam Setter/Drew DM/-');
+select assert_eq('A triager books their own lead', on_call('Lead No Dm'), '-/-/Tia Triager');
+-- A phone setter's no-show, passed to a triager who rebooks it, keeps the rule and the DM setter.
+update closer_calls set outcome = 'no_show', notes = 'x' where prospect_name = 'Lead Via Phone';
+update pipeline set owner_id = rid('tia@example.com'), owner_role = 'triager' where name = 'Lead Via Phone';
+select login('tia@example.com');
+set role authenticated;
+select pipeline_rebook((select id from pipeline where name = 'Lead Via Phone'), rid('cole@example.com'), team_today() + 1);
+reset role;
+select assert_eq('A triager who rebooks replaces the phone setter, and the DM setter stays', on_call('Lead Via Phone'), 'Drew DM/-/Tia Triager');
 
 \echo 'All acceptance tests passed.'

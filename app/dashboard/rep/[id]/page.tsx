@@ -8,10 +8,11 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import RangeFilter from '@/components/RangeFilter'
 import CloserEods from '@/components/CloserEods'
+import type { Team } from '@/components/CreditFields'
+import { fromStored, isDm } from '@/lib/credit'
 import AttributionForm from '@/components/AttributionForm'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
-type Person = { id: string; name: string }
 const UUID = /^[0-9a-f-]{36}$/i
 
 const SUMMARY: Record<string, { title: string; fn: string; idKey: string; stats: [string, (r: Row) => string][] }> = {
@@ -30,7 +31,7 @@ const SUMMARY: Record<string, { title: string; fn: string; idKey: string; stats:
     ],
   },
   unassigned: {
-    title: 'Calls with no setter',
+    title: 'Calls with nobody credited',
     fn: 'dash_setters',
     idKey: 'setter_id',
     stats: [
@@ -68,9 +69,10 @@ const SUMMARY: Record<string, { title: string; fn: string; idKey: string; stats:
   },
 }
 
-function CallsTable({ calls, names, setters, triagers, back }: {
-  calls: Row[] | null; names: Map<string, string>; setters: Person[]; triagers: Person[]; back: string
+function CallsTable({ calls, names, team, back }: {
+  calls: Row[] | null; names: Map<string, string>; team: Team; back: string
 }) {
+  const dmIds = new Set(team.dm.map((p) => p.id))
   if (!calls?.length) return <p className="muted">No calls in this range.</p>
   return (
     <div className="scroll">
@@ -83,8 +85,9 @@ function CallsTable({ calls, names, setters, triagers, back }: {
             <th>Closer</th>
             <th>Outcome</th>
             <th>Cash</th>
-            <th>Setter</th>
             <th>Triager</th>
+            <th>Phone setter</th>
+            <th>DM setter</th>
             <th>Notes</th>
           </tr>
         </thead>
@@ -99,12 +102,11 @@ function CallsTable({ calls, names, setters, triagers, back }: {
                 <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
               </td>
               <td>{c.cash_collected != null ? money(c.cash_collected) : ''}</td>
-              <td>
-                <AttributionForm callId={c.id} personId={c.setter_id} people={setters} back={back} />
-              </td>
-              <td>
-                <AttributionForm callId={c.id} field="triager_id" personId={c.triager_id} people={triagers} back={back} />
-              </td>
+              {(['triager', 'phone', 'dm'] as const).map((slot) => (
+                <td key={slot}>
+                  <AttributionForm callId={c.id} slot={slot} personId={fromStored(c as any, dmIds)[slot]} people={team[slot]} back={back} /> {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
+                </td>
+              ))}
               <td className="small">{c.notes}</td>
             </tr>
           ))}
@@ -137,8 +139,12 @@ export default async function RepDetail({
 
   const { data: everyone } = await supabase.from('reps').select('id, name, roles').order('name')
   const names = new Map((everyone ?? []).map((r: Row) => [r.id, r.name]))
-  const setters = (everyone ?? []).filter((r: Row) => r.roles.includes('setter') || r.roles.includes('dm_setter'))
-  const triagers = (everyone ?? []).filter((r: Row) => r.roles.includes('triager'))
+  const all = (everyone ?? []) as { id: string; name: string; roles: string[] }[]
+  const team: Team = {
+    phone: all.filter((r) => r.roles.includes('setter') && !isDm(r.roles)),
+    dm: all.filter((r) => isDm(r.roles)),
+    triager: all.filter((r) => r.roles.includes('triager')),
+  }
 
   // 7-day and 30-day views for each of the person's roles
   const windows = await Promise.all(
@@ -160,12 +166,14 @@ export default async function RepDetail({
   const callsWhere = async (col: 'closer_id' | 'setter_id' | 'triager_id', value: string | null) => {
     let query = supabase
       .from('closer_calls')
-      .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome, cash_collected, notes, submitted_at, source:lead_sources(name)')
+      .select('id, report_date, prospect_name, closer_id, setter_id, dm_setter_id, triager_id, outcome, cash_collected, notes, submitted_at, source:lead_sources(name)')
       .gte('report_date', range.from)
       .lte('report_date', range.to)
       .order('report_date', { ascending: false })
       .order('submitted_at', { ascending: false })
-    query = value ? query.eq(col, value) : query.is(col, null)
+    // Nobody credited means no triager either. A DM setter may be in the second setter slot.
+    if (!value) query = query.is('setter_id', null).is('triager_id', null)
+    else query = col === 'setter_id' ? query.or(`setter_id.eq.${value},dm_setter_id.eq.${value}`) : query.eq(col, value)
     return (await query).data as Row[] | null
   }
   const eodsFor = async (table: string, col: string, select: string) =>
@@ -184,8 +192,8 @@ export default async function RepDetail({
     if (role === 'unassigned') {
       sections.push(
         <section key={role}>
-          <h2>Calls with no setter</h2>
-          <CallsTable calls={await callsWhere('setter_id', null)} names={names} setters={setters} triagers={triagers} back={back} />
+          <h2>Calls with nobody credited</h2>
+          <CallsTable calls={await callsWhere('setter_id', null)} names={names} team={team} back={back} />
         </section>,
       )
     }
@@ -221,7 +229,7 @@ export default async function RepDetail({
             <p className="muted">No setter EODs in this range.</p>
           )}
           <h2>Calls closers attributed to {person.name} as setter</h2>
-          <CallsTable calls={await callsWhere('setter_id', person.id)} names={names} setters={setters} triagers={triagers} back={back} />
+          <CallsTable calls={await callsWhere('setter_id', person.id)} names={names} team={team} back={back} />
         </section>,
       )
     }
@@ -259,7 +267,7 @@ export default async function RepDetail({
             <p className="muted">No triager EODs in this range.</p>
           )}
           <h2>Prospects {person.name} sent to closers</h2>
-          <CallsTable calls={await callsWhere('triager_id', person.id)} names={names} setters={setters} triagers={triagers} back={back} />
+          <CallsTable calls={await callsWhere('triager_id', person.id)} names={names} team={team} back={back} />
         </section>,
       )
     }
@@ -268,7 +276,7 @@ export default async function RepDetail({
         <section key={role}>
           <CloserEods supabase={supabase} from={range.from} to={range.to} closer={person.id} timeZone={settings.time_zone} />
           <h2>Calls {person.name} logged as closer</h2>
-          <CallsTable calls={await callsWhere('closer_id', person.id)} names={names} setters={setters} triagers={triagers} back={back} />
+          <CallsTable calls={await callsWhere('closer_id', person.id)} names={names} team={team} back={back} />
         </section>,
       )
     }
@@ -315,7 +323,7 @@ export default async function RepDetail({
         ))}
         <RangeFilter path={`/dashboard/rep/${id}`} range={range} />
         {sections}
-        <p className="muted small">Managers can correct the setter or triager on any call here; each change is kept in the edit history.</p>
+        <p className="muted small">Managers can correct who brought in any call here. Picking a triager takes the phone setter off, and the other way round; each change is kept in the edit history.</p>
       </main>
     </>
   )

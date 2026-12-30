@@ -1,3 +1,4 @@
+import { RULE, toStored } from '@/lib/credit'
 import { isDate } from '@/lib/dates'
 import { CALL_NOTE } from '@/lib/notes'
 import { CASH_OUTCOMES, OUTCOME_VALUES, REBOOK_OUTCOMES } from '@/lib/outcomes'
@@ -49,7 +50,12 @@ const optionalId = (formData: FormData, key: string) => {
   const v = String(formData.get(key) ?? '')
   return v === '' ? null : v
 }
-export const readSetter = (formData: FormData) => optionalId(formData, 'setter_id')
 // The source dropdown is only on calls a closer adds by hand; undefined leaves a stored source alone.
 export const readSource = (formData: FormData) => (formData.has('source_id') ? optionalId(formData, 'source_id') : undefined)
-export const readTriager = (formData: FormData) => optionalId(formData, 'triager_id')
+
+/** Who brought the prospect in, as stored on the call, or an error when the rule is broken. */
+export function readCredit(formData: FormData) {
+  const credit = { phone: optionalId(formData, 'setter_id'), dm: optionalId(formData, 'dm_setter_id'), triager: optionalId(formData, 'triager_id') }
+  if (credit.phone && credit.triager) return { error: RULE }
+  return { values: toStored(credit) }
+}

@@ -1,13 +1,14 @@
 'use client'
 import { useState } from 'react'
+import CreditFields, { type Person, type Team } from '@/components/CreditFields'
+import type { Credit } from '@/lib/credit'
 import { CALL_NOTE } from '@/lib/notes'
 import { CASH_OUTCOMES, OUTCOMES, REBOOK_OUTCOMES } from '@/lib/outcomes'
 
-type Person = { id: string; name: string }
 type Props = {
   action: (formData: FormData) => void | Promise<void>
-  setters: Person[]
-  triagers: Person[]
+  team: Team
+  credit?: Credit
   reasons: Person[]
   sources?: Person[]
   booked?: string[]
@@ -17,8 +18,6 @@ type Props = {
   call?: {
     id: string
     prospect_name: string
-    setter_id: string | null
-    triager_id: string | null
     outcome: string | null
     ghl_updated?: boolean | null
     cash_collected: number | null
@@ -30,33 +29,7 @@ type Props = {
   }
 }
 
-function PersonPicker({ name, label, people, value, empty, locked }: {
-  name: string; label: string; people: Person[]; value: string | null; empty: string; locked?: boolean
-}) {
-  if (locked) {
-    return (
-      <label>
-        {label}
-        <input value={people.find((p) => p.id === value)?.name ?? empty} disabled />
-      </label>
-    )
-  }
-  return (
-    <label>
-      {label}
-      <select name={name} defaultValue={value ?? ''}>
-        <option value="">{empty}</option>
-        {people.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
-}
-
-export default function CallForm({ action, setters, triagers, reasons, sources, booked, date, submitLabel, lockAttribution, call }: Props) {
+export default function CallForm({ action, team, credit = { phone: null, dm: null, triager: null }, reasons, sources, booked, date, submitLabel, lockAttribution, call }: Props) {
   const [outcome, setOutcome] = useState(call?.outcome ?? '')
   // On a saved call the answer is known: a next call date means yes. On a new result it must be picked.
   const [again, setAgain] = useState(call?.outcome && REBOOK_OUTCOMES.includes(call.outcome) ? (call.next_call_date ? 'yes' : 'no') : '')
@@ -79,10 +52,7 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
           </>
         )}
       </label>
-      <PersonPicker name="setter_id" label="Setter responsible" people={setters} value={call?.setter_id ?? null}
-        empty="Unknown / Unassigned" locked={lockAttribution} />
-      <PersonPicker name="triager_id" label="Triager responsible" people={triagers} value={call?.triager_id ?? null}
-        empty="No triager / Unknown" locked={lockAttribution} />
+      <CreditFields team={team} credit={credit} locked={lockAttribution} />
       {sources && sources.length > 0 && (!call?.lead_id || !call.source_id) && (
         <label>
           Source
@@ -98,7 +68,6 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
           </select>
         </label>
       )}
-      {lockAttribution && <span className="small muted">Only a manager can change who set or triaged this call.</span>}
       <label>
         Outcome
         <select name="outcome" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
