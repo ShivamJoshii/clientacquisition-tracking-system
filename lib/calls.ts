@@ -1,4 +1,5 @@
 import { isDate } from '@/lib/dates'
+import { CALL_NOTE } from '@/lib/notes'
 import { CASH_OUTCOMES, OUTCOME_VALUES, REBOOK_OUTCOMES } from '@/lib/outcomes'
 
 // Reads the closer call form. Returns an error message or the row values.
@@ -10,6 +11,7 @@ export function readCall(formData: FormData) {
   const notes = String(formData.get('notes') ?? '').trim() || null
   if (!prospect_name) return { error: 'Enter the prospect name.' }
   if (outcome && !OUTCOME_VALUES.includes(outcome)) return { error: 'Pick an outcome from the list.' }
+  if (outcome && !notes) return { error: `Add a note. ${CALL_NOTE[outcome]}` }
   let cash_collected: number | null = null
   if (outcome && CASH_OUTCOMES.includes(outcome)) {
     if (!/^\d+(\.\d{1,2})?$/.test(cashRaw)) return { error: outcome === 'deposit' ? 'Enter the deposit amount collected.' : 'Enter the cash collected on the close.' }

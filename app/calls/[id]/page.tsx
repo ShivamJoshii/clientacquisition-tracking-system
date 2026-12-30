@@ -57,12 +57,12 @@ export default async function EditCall({
     supabase.from('reps').select('id, name').contains('roles', ['triager']).order('name'),
     supabase.from('dq_reasons').select('id, name').eq('active', true).order('sort').order('name'),
     call.lead_id
-      ? supabase.from('leads').select('call_time, group_chat_done, handoff_in_drive, notes, booked_on, booker:reps!leads_booked_by_fkey(name)').eq('id', call.lead_id).maybeSingle()
+      ? supabase.from('leads').select('call_time, group_chat_done, handoff_in_drive, notes, booked_on, source:lead_sources(name), booker:reps!leads_booked_by_fkey(name)').eq('id', call.lead_id).maybeSingle()
       : Promise.resolve({ data: null }),
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
     supabase.from('reps').select('id, name').contains('roles', ['closer']).eq('active', true).neq('id', call.closer_id).order('name'),
   ])
-  const info = lead as unknown as { call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; notes: string | null; booked_on: string; booker: { name: string } | null } | null
+  const info = lead as unknown as { call_time: string | null; group_chat_done: boolean; handoff_in_drive: boolean; notes: string | null; booked_on: string; booker: { name: string } | null; source: { name: string } | null } | null
 
   return (
     <>
@@ -78,6 +78,7 @@ export default async function EditCall({
             <h3>About this lead{call.follow_up_of && ' · follow-up call'}</h3>
             <dl>
               <div><dt>Call time</dt><dd>{prettyTime(info.call_time) || '–'}</dd></div>
+              <div><dt>Source</dt><dd>{sources?.find((s) => s.id === call.source_id)?.name ?? info.source?.name ?? 'Not recorded'}</dd></div>
               <div><dt>Booked by</dt><dd>{info.booker?.name ?? '–'}</dd></div>
               <div><dt>Booked</dt><dd>{prettyDate(info.booked_on)}</dd></div>
             </dl>

@@ -1,5 +1,6 @@
 'use client'
 import { useState } from 'react'
+import { CALL_NOTE } from '@/lib/notes'
 import { CASH_OUTCOMES, OUTCOMES, REBOOK_OUTCOMES } from '@/lib/outcomes'
 
 type Person = { id: string; name: string }
@@ -82,7 +83,7 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
         empty="Unknown / Unassigned" locked={lockAttribution} />
       <PersonPicker name="triager_id" label="Triager responsible" people={triagers} value={call?.triager_id ?? null}
         empty="No triager / Unknown" locked={lockAttribution} />
-      {sources && sources.length > 0 && !call?.lead_id && (
+      {sources && sources.length > 0 && (!call?.lead_id || !call.source_id) && (
         <label>
           Source
           <select name="source_id" defaultValue={call?.source_id ?? ''} required>
@@ -163,8 +164,9 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
         </label>
       )}
       <label>
-        Notes (optional)
-        <textarea name="notes" rows={2} maxLength={2000} defaultValue={call?.notes ?? ''} />
+        {outcome ? 'Notes' : 'Notes (optional until there is a result)'}
+        {outcome && <span className="small muted" data-note-question>{CALL_NOTE[outcome]}</span>}
+        <textarea name="notes" rows={3} maxLength={2000} required={outcome !== ''} defaultValue={call?.notes ?? ''} />
       </label>
       <button>{submitLabel}</button>
     </form>

@@ -6,6 +6,7 @@ import { addDays, isDate, prettyDate } from '@/lib/dates'
 import { money, time } from '@/lib/format'
 import { prettyTime, readLead } from '@/lib/leads'
 import { readTriage, triageLabel } from '@/lib/triage'
+import { readNotes } from '@/lib/notes'
 import { setLeadFlag } from '@/lib/actions'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
@@ -85,11 +86,13 @@ async function saveDownsell(formData: FormData) {
   if (result !== 'closed' && result !== 'not_closed') back(date, { error: 'Pick what happened on the downsell call.' })
   if (result === 'closed' && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) back(date, { error: 'Enter the cash collected on the downsell.' })
   if (cashRaw && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) back(date, { error: 'Cash collected must be a number.' })
+  const downsell_notes = readNotes(formData, 'downsell_notes')
+  if (!downsell_notes) back(date, { error: 'Add a note: why did they buy, or why not?' })
   const { error } = await supabase
     .from('triage_calls')
     .update({
       downsell_result: result, downsell_cash: cashRaw ? Number(cashRaw) : result === 'closed' ? 0 : null,
-      downsell_notes: String(formData.get('downsell_notes') ?? '').trim() || null, downsell_at: new Date().toISOString(),
+      downsell_notes, downsell_at: new Date().toISOString(),
     })
     .eq('id', String(formData.get('id')))
     .eq('outcome', 'downsell')
@@ -288,8 +291,9 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
                         <span className="small muted">Required when it closed.</span>
                       </label>
                       <label>
-                        Notes (optional)
-                        <textarea name="downsell_notes" rows={2} maxLength={4000} defaultValue={d.downsell_notes ?? ''} />
+                        Notes
+                        <span className="small muted">Why did they buy, or why not?</span>
+                        <textarea name="downsell_notes" rows={2} required maxLength={4000} defaultValue={d.downsell_notes ?? ''} />
                       </label>
                       <button className="secondary">Save result</button>
                     </form>
