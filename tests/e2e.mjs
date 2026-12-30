@@ -2,10 +2,14 @@
 // Needs one manager on the rep list (maya@example.com) with no login yet; the test creates
 // her login with the secret key (like "Add user" in the Supabase dashboard), then she adds
 // the other reps from the Admin screen. Run: CHROME_PATH=... SUPABASE_SECRET_KEY=... node tests/e2e.mjs
+// Start the app with MAKE_EOD_WEBHOOK_URL=http://127.0.0.1:3999 to also check what is sent to Discord.
+import { createServer } from 'node:http'
 import { chromium } from 'playwright-core'
 const BASE = 'http://127.0.0.1:3000', MAIL = 'http://127.0.0.1:54324'
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome', args: ['--no-sandbox'] })
 let failures = 0
+const sent = []
+const hook = createServer((req, res) => { let b = ''; req.on('data', (d) => { b += d }); req.on('end', () => { sent.push(JSON.parse(b)); res.end() }) }).listen(3999)
 const ok = (cond, label) => { console.log(`${cond ? 'PASS' : 'FAIL'}: ${label}`); if (!cond) failures++ }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -213,6 +217,10 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     'The triager is reminded which call is not updated in GHL yet')
   await page.click('button:has-text("Confirm EOD")'); await page.waitForURL(/ok=EOD/)
   ok(await page.locator('text=EOD confirmed for').count() === 1, 'Triager confirms the day without typing any totals')
+  if (process.env.MAKE_EOD_WEBHOOK_URL) {
+    const post = sent.findLast((b) => b.role === 'triager')
+    ok(post?.notes?.split('\n').length === 7 && post.notes.includes('> Nora Nurture (Nurture): Note about Nora Nurture'), "The triager's note on every call is sent to Discord with their EOD")
+  }
   await shot(page, '04-triager-eod')
 }
 
@@ -577,5 +585,6 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok((await cole.locator('.flash.ok').last().textContent()).includes('EOD confirmed'), 'A closer confirms the day, with cash collected outside calls when there is any')
 }
 await browser.close()
+hook.close()
 console.log(failures ? `${failures} FAILED` : 'All app checks passed.')
 process.exit(failures ? 1 : 0)
