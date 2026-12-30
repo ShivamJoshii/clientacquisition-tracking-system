@@ -6,10 +6,14 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import RangeFilter from '@/components/RangeFilter'
 import GhlCheck from '@/components/GhlCheck'
+import CallStatus, { CALL_FILTERS } from '@/components/CallStatus'
+import CloserEods from '@/components/CloserEods'
+import SetsBySource from '@/components/SetsBySource'
 import TriageBreakdown from '@/components/TriageBreakdown'
 
 const TABS = [
   { key: 'overview', label: 'Overview' },
+  { key: 'calls', label: 'Calls' },
   { key: 'setters', label: 'Setters' },
   { key: 'closers', label: 'Closers' },
   { key: 'triagers', label: 'Triagers' },
@@ -194,6 +198,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     )
   }
 
+  if (tab === 'calls') {
+    body = <CallStatus supabase={supabase} sp={sp} range={range} rangeParams={rangeParams} today={today} />
+  }
+
   if (tab === 'setters') {
     const [{ data, error }, { data: dm, error: dmError }] = await Promise.all([
       supabase.rpc('dash_setters', args),
@@ -301,6 +309,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             </table>
           </div>
         )}
+        <SetsBySource supabase={supabase} from={range.from} to={range.to} />
         <p className="muted small">
           Dials and sets come from setter EODs, and DM numbers from DM setter EODs; calls booked counts the people
           they added. Call outcomes come from what closers report, attributed to the setter
@@ -361,6 +370,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           Completed = the call happened (Closed Won, Pitched – Not Closed, Follow-Up Scheduled, Disqualified, Completed
           – Not Pitched). Pitches = Closed Won, Pitched – Not Closed and Follow-Up Scheduled.
         </p>
+        <CloserEods supabase={supabase} from={range.from} to={range.to} timeZone={settings.time_zone} />
         <h2>Calls by source</h2>
         {(bySource ?? []).length === 0 ? (
           <p className="muted">No reported calls in this period.</p>
@@ -384,7 +394,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             </table>
           </div>
         )}
-        <p className="muted small">Source is picked by the closer on calls they add by hand. Calls booked through a setter&apos;s lead show as No source.</p>
+        <p className="muted small">Source comes from the lead the setter or triager added, or from the closer on calls they add by hand. Leads added before December 16 have no source.</p>
         <GhlCheck supabase={supabase} from={range.from} to={range.to} kind="closer" />
       </>
     )
@@ -467,7 +477,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             </Link>
           ))}
         </div>
-        <RangeFilter path="/dashboard" extra={{ tab }} range={range} />
+        <RangeFilter path="/dashboard" extra={{ tab, ...(tab === 'calls' ? Object.fromEntries(CALL_FILTERS.filter((k) => sp[k]).map((k) => [k, sp[k]])) : {}) }} range={range} />
         <p className="muted">
           {range.from === range.to ? prettyDate(range.from) : `${prettyDate(range.from)} – ${prettyDate(range.to)}`}
         </p>

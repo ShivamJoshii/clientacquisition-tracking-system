@@ -7,7 +7,9 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
+import EodNoteField from '@/components/EodNoteField'
 import LeadSection from '@/components/LeadSection'
+import { notSet, notSetQuestion, readNotes } from '@/lib/notes'
 import { appLink, notifyEod } from '@/lib/notify'
 
 async function save(formData: FormData) {
@@ -18,7 +20,7 @@ async function save(formData: FormData) {
   const n = (k: string) => count(formData, k)
   const dials = n('dials'), talk_minutes = n('talk_minutes'), pickups = n('pickups'), conversations = n('conversations')
   const quality_convos = n('quality_convos'), disqualified = n('disqualified'), sets_reported = n('sets_reported')
-  const notes = String(formData.get('notes') ?? '').trim().slice(0, 4000) || null
+  const notes = readNotes(formData)
   const fail = (error: string): never => redirect(`/setter?${q({ date: date ?? today, error })}`)
   if (!date || [dials, talk_minutes, pickups, conversations, quality_convos, disqualified, sets_reported].some((v) => v === null))
     fail('Enter a whole number in every box. Use 0 where there were none.')
@@ -26,6 +28,10 @@ async function save(formData: FormData) {
   if (pickups! > dials!) fail('Connects cannot be more than dials.')
   if (conversations! > pickups!) fail('Conversations cannot be more than connects.')
   if (quality_convos! + disqualified! > conversations!) fail('Qualified plus disqualified cannot be more than conversations.')
+  if (!notes) {
+    const gap = notSet(quality_convos!, sets_reported!)
+    fail(gap ? `Add a note. ${notSetQuestion(gap)}` : 'Add a note about your day before you submit.')
+  }
   const { error } = await supabase
     .from('setter_eod')
     .upsert(
@@ -110,10 +116,7 @@ export default async function SetterEOD({ searchParams }: { searchParams: Promis
             <input name="sets_reported" type="number" inputMode="numeric" min={0} step={1} required defaultValue={entry?.sets_reported ?? ''} />
             <span className="small muted">Calls you booked with a closer today. Step 2 asks who they were.</span>
           </label>
-          <label>
-            Notes (optional)
-            <textarea name="notes" rows={3} maxLength={4000} defaultValue={entry?.notes ?? ''} placeholder="Patterns you noticed, important conversations, anything that explains today's numbers." />
-          </label>
+          <EodNoteField fit="quality_convos" sets="sets_reported" fitCount={entry?.quality_convos ?? 0} setCount={entry?.sets_reported ?? 0} defaultValue={entry?.notes ?? ''} />
           <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
         </form>
         <LeadSection supabase={supabase} repId={rep.id} role="setter" date={date} expected={entry ? (entry.sets_reported ?? undefined) : undefined} step />

@@ -7,6 +7,7 @@ import { outcomeLabel } from '@/lib/outcomes'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import RangeFilter from '@/components/RangeFilter'
+import CloserEods from '@/components/CloserEods'
 import AttributionForm from '@/components/AttributionForm'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -78,6 +79,7 @@ function CallsTable({ calls, names, setters, triagers, back }: {
           <tr>
             <th>Date</th>
             <th>Prospect</th>
+            <th>Source</th>
             <th>Closer</th>
             <th>Outcome</th>
             <th>Cash</th>
@@ -91,6 +93,7 @@ function CallsTable({ calls, names, setters, triagers, back }: {
             <tr key={c.id}>
               <td className="nowrap">{prettyDate(c.report_date)}</td>
               <td>{c.prospect_name}</td>
+              <td>{c.source?.name ?? <span className="muted">No source</span>}</td>
               <td>{names.get(c.closer_id)}</td>
               <td>
                 <span className={`tag ${c.outcome ?? 'pending'}`}>{outcomeLabel(c.outcome)}</span>
@@ -157,13 +160,13 @@ export default async function RepDetail({
   const callsWhere = async (col: 'closer_id' | 'setter_id' | 'triager_id', value: string | null) => {
     let query = supabase
       .from('closer_calls')
-      .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome, cash_collected, notes, submitted_at')
+      .select('id, report_date, prospect_name, closer_id, setter_id, triager_id, outcome, cash_collected, notes, submitted_at, source:lead_sources(name)')
       .gte('report_date', range.from)
       .lte('report_date', range.to)
       .order('report_date', { ascending: false })
       .order('submitted_at', { ascending: false })
     query = value ? query.eq(col, value) : query.is(col, null)
-    return (await query).data
+    return (await query).data as Row[] | null
   }
   const eodsFor = async (table: string, col: string, select: string) =>
     (
@@ -261,14 +264,10 @@ export default async function RepDetail({
       )
     }
     if (role === 'closer') {
-      const eods = await eodsFor('closer_eod', 'closer_id', 'report_date')
       sections.push(
         <section key={role}>
+          <CloserEods supabase={supabase} from={range.from} to={range.to} closer={person.id} timeZone={settings.time_zone} />
           <h2>Calls {person.name} logged as closer</h2>
-          <p className="muted">
-            EOD confirmed on {eods?.length ?? 0} day(s) in this range
-            {eods?.length ? `: ${eods.map((e) => prettyDate(e.report_date)).join(', ')}` : ''}.
-          </p>
           <CallsTable calls={await callsWhere('closer_id', person.id)} names={names} setters={setters} triagers={triagers} back={back} />
         </section>,
       )

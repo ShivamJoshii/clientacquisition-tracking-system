@@ -7,7 +7,9 @@ import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
+import EodNoteField from '@/components/EodNoteField'
 import LeadSection from '@/components/LeadSection'
+import { notSet, notSetQuestion, readNotes } from '@/lib/notes'
 import { appLink, notifyEod } from '@/lib/notify'
 
 const FIELDS = [
@@ -26,7 +28,11 @@ async function save(formData: FormData) {
   const values = Object.fromEntries(FIELDS.map((f) => [f.name, count(formData, f.name)]))
   if (!date || Object.values(values).some((v) => v === null))
     redirect(`/dm?${q({ date: date ?? today, error: 'Enter a whole number in every box. Use 0 where there were none.' })}`)
-  const notes = String(formData.get('notes') ?? '').trim().slice(0, 4000) || null
+  const notes = readNotes(formData)
+  if (!notes) {
+    const gap = notSet(values.quality_convos!, values.calls_booked!)
+    redirect(`/dm?${q({ date: date ?? today, error: gap ? `Add a note. ${notSetQuestion(gap)}` : 'Add a note about your day before you submit.' })}`)
+  }
   const { error } = await supabase
     .from('dm_setter_eod')
     .upsert({ rep_id: rep.id, report_date: date, ...values, notes, submitted_at: new Date().toISOString() }, { onConflict: 'rep_id,report_date' })
@@ -75,10 +81,7 @@ export default async function DmSetterEOD({ searchParams }: { searchParams: Prom
               {f.hint && <span className="small muted">{f.hint}</span>}
             </label>
           ))}
-          <label>
-            Notes (optional)
-            <textarea name="notes" rows={3} maxLength={4000} defaultValue={entry?.notes ?? ''} placeholder="Patterns you noticed, important conversations, anything that explains today's numbers." />
-          </label>
+          <EodNoteField fit="quality_convos" sets="calls_booked" fitCount={entry?.quality_convos ?? 0} setCount={entry?.calls_booked ?? 0} defaultValue={entry?.notes ?? ''} />
           <button>{entry ? 'Update EOD' : 'Submit EOD'}</button>
         </form>
         <LeadSection supabase={supabase} repId={rep.id} role="dm_setter" date={date} expected={entry ? entry.calls_booked : undefined} step />

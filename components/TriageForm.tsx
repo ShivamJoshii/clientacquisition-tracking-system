@@ -1,5 +1,6 @@
 'use client'
 import { useState } from 'react'
+import { TRIAGE_NOTE } from '@/lib/notes'
 import { TRIAGE_OUTCOMES } from '@/lib/triage'
 
 type Person = { id: string; name: string }
@@ -90,8 +91,9 @@ export default function TriageForm({ action, date, maxDate, sources, closers, re
         <span className="small muted">After every call, mark what happened in GHL too.</span>
       </label>
       <label>
-        Notes (optional)
-        <textarea name="notes" rows={2} maxLength={4000} />
+        Notes
+        {outcome && <span className="small muted" data-note-question>{TRIAGE_NOTE[outcome]}</span>}
+        <textarea name="notes" rows={3} maxLength={4000} required />
       </label>
       <button>Save call</button>
     </form>
