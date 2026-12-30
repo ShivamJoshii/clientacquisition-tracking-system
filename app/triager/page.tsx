@@ -13,7 +13,7 @@ import Flash from '@/components/Flash'
 import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import TriageForm from '@/components/TriageForm'
-import { appLink, notifyEod } from '@/lib/notify'
+import { appLink, callNotes, notifyEod } from '@/lib/notify'
 
 const back = (date: string, p: Record<string, string> = {}) => redirect(`/triager?${q({ date, ...p })}`)
 
@@ -116,11 +116,14 @@ async function confirmEod(formData: FormData) {
     .select('pushed_to_closer')
     .maybeSingle()
   if (error) back(date, { error: error.message })
+  const { data: calls } = await supabase.from('triage_calls').select('prospect_name, outcome, notes')
+    .eq('triager_id', rep.id).eq('report_date', date).order('submitted_at')
   await notifyEod({
     role: 'triager', name: rep.name, date, ...v, no_shows: Number(d?.no_show ?? 0),
     pushed_to_closer: saved?.pushed_to_closer ?? Number(d?.pushed ?? 0),
     downsell: downsell ?? 0, bad_fit: Number(d?.bad_fit ?? 0), nurture: Number(d?.nurture ?? 0),
     ghl_updated: ghl_updated ? 'Yes' : 'Not yet', link: appLink(`/triager?date=${date}`),
+    notes: callNotes((calls ?? []).map((c) => ({ name: c.prospect_name, result: triageLabel(c.outcome), notes: c.notes }))),
   })
   back(date, { ok: 'EOD confirmed. Thanks!' })
 }
