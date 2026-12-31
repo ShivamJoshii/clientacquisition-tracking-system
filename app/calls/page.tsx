@@ -13,30 +13,37 @@ import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import CallForm from '@/components/CallForm'
 import CallSearch from '@/components/CallSearch'
+import { bookedList, readBooked } from '@/lib/booked'
 import { eocBody, notifyEoc } from '@/lib/notify'
 
 async function addCall(formData: FormData) {
   'use server'
   const { supabase, rep } = await requireRep('closer')
   const today = await getToday()
-  const date = dateField(formData, 'date', addDays(today, 365)) ?? today
+  const from = dateField(formData, 'date', addDays(today, 365)) ?? today
+  const { booking, error: gone } = await readBooked(supabase, 'closer', formData)
+  if (gone) redirect(`/calls?${q({ date: from, error: gone })}`)
+  // A picked call belongs to the day it was booked for, whichever day the closer is looking at.
+  const date = booking?.day ?? from
+  const booking_id = booking?.booking_id ?? null
   const parsed = readCall(formData)
-  if (parsed.error) redirect(`/calls?${q({ date, error: parsed.error })}`)
+  if (parsed.error) redirect(`/calls?${q({ date: from, error: parsed.error })}`)
   // A typed name that matches someone already booked for this closer and still waiting for a result
   // fills that call, so the lead is not counted twice. The closest booking to this day wins.
   const { prospect_name, ...result } = parsed.values!
   const { data: waiting } = await supabase
     .from('closer_calls')
-    .select('id, prospect_name, report_date')
+    .select('id, prospect_name, report_date, booking_id')
     .eq('closer_id', rep.id)
     .is('outcome', null)
     .ilike('prospect_name', prospect_name.replace(/[%_\\]/g, '\\$&'))
   const gap = (d: string) => Math.abs(Date.parse(d) - Date.parse(date))
-  const match = [...(waiting ?? [])].sort((a, b) => gap(a.report_date) - gap(b.report_date))[0]
+  const match = [...(waiting ?? [])].sort((a, b) =>
+    Number(b.booking_id === booking_id) - Number(a.booking_id === booking_id) || gap(a.report_date) - gap(b.report_date))[0]
   if (match) {
     if (!result.outcome)
       redirect(`/calls?${q({ date: match.report_date, ok: `${match.prospect_name} is already on your list for ${prettyDate(match.report_date)}.` })}`)
-    const { error: e } = await supabase.from('closer_calls').update(result).eq('id', match.id)
+    const { error: e } = await supabase.from('closer_calls').update(booking_id ? { ...result, booking_id } : result).eq('id', match.id)
     if (e) redirect(`/calls?${q({ date, error: e.message })}`)
     const { data: after } = await supabase.from('closer_calls').select('report_date').eq('id', match.id).maybeSingle()
     const landed = after?.report_date ?? match.report_date
@@ -49,6 +56,7 @@ async function addCall(formData: FormData) {
     setter_id: readSetter(formData),
     triager_id: readTriager(formData),
     source_id: readSource(formData) ?? null,
+    booking_id,
     ...parsed.values,
   })
   if (!error && parsed.values!.outcome) await notifyEoc(await eocBody(supabase, parsed.values!, rep.name, date > today ? today : date))
@@ -79,7 +87,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
   const horizon = addDays(today, 365)
   const date = isDate(sp.date) && sp.date <= horizon ? sp.date : today
 
-  const [{ data: calls }, { data: eod }, { data: setters }, { data: triagers }, { data: reasons }, { data: overdue }, { count: upcoming }, { data: sources }, { data: booked }] = await Promise.all([
+  const [{ data: calls }, { data: eod }, { data: setters }, { data: triagers }, { data: reasons }, { data: overdue }, { count: upcoming }, { data: sources }, { data: booked }, { data: bookings }] = await Promise.all([
     supabase
       .from('closer_calls')
       .select('id, prospect_name, setter_id, triager_id, outcome, cash_collected, notes, submitted_at, lead_id, source_id')
@@ -97,6 +105,7 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
     supabase.from('lead_sources').select('id, name').eq('active', true).order('sort').order('name'),
     supabase.from('closer_calls').select('id, prospect_name, report_date, outcome').eq('closer_id', rep.id)
       .order('report_date', { ascending: false }).order('submitted_at').limit(1000),
+    supabase.rpc('my_booked_calls', { p_kind: 'closer' }),
   ])
   // Days in the last two weeks with no confirmed EOD. Every day counts, calls or not.
   const [{ data: started }, { data: me }] = await Promise.all([
@@ -213,8 +222,8 @@ export default async function MyCalls({ searchParams }: { searchParams: Promise<
 
         <CallSearch calls={mine} today={today} />
 
-        <h2>Add a call that is not on the list</h2>
-        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} reasons={reasons ?? []} sources={sources ?? []} booked={[...new Set(mine.filter((b) => !b.outcome).map((b) => b.prospect_name))]} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
+        <h2>Report a call</h2>
+        <CallForm action={addCall} setters={setters ?? []} triagers={triagers ?? []} reasons={reasons ?? []} sources={sources ?? []} booked={[...new Set(mine.filter((b) => !b.outcome).map((b) => b.prospect_name))]} bookings={bookedList(bookings, today, settings.time_zone)} date={date} submitLabel="Save call" key={`${date}-${calls?.length}`} />
       </main>
     </>
   )

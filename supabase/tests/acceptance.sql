@@ -962,4 +962,49 @@ insert into closer_eod (closer_id, report_date, cash_collected, notes) values (c
 on conflict (closer_id, report_date) do nothing;
 reset role;
 
+-- Booked calls: reps pick a booking instead of typing the name.
+insert into booked_calls (booking_id, contact_id, kind, rep_id, prospect_name, starts_at)
+select x.b, 'ct-' || x.b, x.k, r.id, x.n, ((team_today() + x.d)::timestamp + interval '14 hours') at time zone (select time_zone from settings)
+from (values ('bk1', 'closer', 'cara@example.com', 'Bea Booked', 0), ('bk2', 'closer', 'cara@example.com', 'Ty Typed', 0),
+             ('bk3', 'closer', 'cole@example.com', 'Col Other', 0), ('bk4', 'triage', 'tia@example.com', 'Tri Booked', 0),
+             ('bk5', 'closer', 'cara@example.com', 'Can Celled', 0), ('bk6', 'closer', 'cara@example.com', 'Twin Name', 0),
+             ('bk7', 'closer', 'cara@example.com', 'Twin Name', 0), ('bk8', 'closer', 'cara@example.com', 'Old One', -20)) x(b, k, e, n, d)
+join reps r on r.email = x.e;
+update booked_calls set status = 'cancelled' where booking_id = 'bk5';
+select login('cara@example.com');
+set role authenticated;
+select assert_eq('A closer sees their own open bookings, not others, cancelled or old ones',
+  (select string_agg(booking_id, ',' order by booking_id) from my_booked_calls('closer')), 'bk1,bk2,bk6,bk7');
+select expect_error('A rep cannot change the booked list', $$update booked_calls set prospect_name = 'X'$$);
+select expect_error('A closer cannot report on another closer''s booking',
+  $$insert into closer_calls (closer_id, report_date, prospect_name, booking_id) values (current_rep_id(), team_today(), 'Col Other', 'bk3')$$);
+insert into closer_calls (closer_id, report_date, prospect_name, outcome, booking_id)
+  values (current_rep_id(), team_today(), 'Bea Booked', 'no_show', 'bk1');
+insert into closer_calls (closer_id, report_date, prospect_name, outcome) values (current_rep_id(), team_today(), ' ty typed ', 'no_show');
+insert into closer_calls (closer_id, report_date, prospect_name, outcome) values (current_rep_id(), team_today(), 'Twin Name', 'no_show');
+select assert_eq('A typed name finds its booking', (select booking_id from closer_calls where prospect_name = ' ty typed '), 'bk2');
+select assert_eq('Two bookings with one name are never guessed', (select booking_id from closer_calls where prospect_name = 'Twin Name'), null::text);
+select assert_eq('Reported calls leave the list',
+  (select string_agg(booking_id, ',' order by booking_id) from my_booked_calls('closer')), 'bk6,bk7');
+select expect_error('The same booking cannot be reported twice',
+  $$insert into closer_calls (closer_id, report_date, prospect_name, outcome, booking_id) values (current_rep_id(), team_today(), 'Bea Booked', 'no_show', 'bk1')$$);
+reset role;
+update booked_calls set starts_at = starts_at + interval '2 days' where booking_id = 'bk1';
+select login('cara@example.com');
+set role authenticated;
+select assert_eq('A booking that moved comes back for its new time',
+  (select count(*) from my_booked_calls('closer') where booking_id = 'bk1'), 1::bigint);
+insert into closer_calls (closer_id, report_date, prospect_name, booking_id) values (current_rep_id(), team_today() + 2, 'Bea Booked', 'bk1');
+select assert_eq('A call saved as pending stays on the list', (select count(*) from my_booked_calls('closer') where booking_id = 'bk1'), 1::bigint);
+update closer_calls set outcome = 'completed_not_pitched' where booking_id = 'bk1' and outcome is null;
+select assert_eq('and leaves once it has a result', (select count(*) from my_booked_calls('closer') where booking_id = 'bk1'), 0::bigint);
+reset role;
+select login('tia@example.com');
+set role authenticated;
+select assert_eq('A triager sees their booked triage calls', (select string_agg(booking_id, ',') from my_booked_calls('triage')), 'bk4');
+insert into triage_calls (triager_id, report_date, prospect_name, source_id, outcome, booking_id)
+  values (current_rep_id(), team_today(), 'Tri Booked', (select id from lead_sources order by name limit 1), 'nurture', 'bk4');
+select assert_eq('and it leaves the list once reported', (select count(*) from my_booked_calls('triage')), 0::bigint);
+reset role;
+
 \echo 'All acceptance tests passed.'

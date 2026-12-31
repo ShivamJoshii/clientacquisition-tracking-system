@@ -1,6 +1,8 @@
 'use client'
 import { useState } from 'react'
 import { CALL_NOTE } from '@/lib/notes'
+import BookedPicker from '@/components/BookedPicker'
+import type { BookedCall } from '@/lib/booked'
 import { CASH_OUTCOMES, OUTCOMES, REBOOK_OUTCOMES } from '@/lib/outcomes'
 
 type Person = { id: string; name: string }
@@ -11,6 +13,7 @@ type Props = {
   reasons: Person[]
   sources?: Person[]
   booked?: string[]
+  bookings?: BookedCall[]
   date: string
   submitLabel: string
   lockAttribution?: boolean
@@ -56,7 +59,7 @@ function PersonPicker({ name, label, people, value, empty, locked }: {
   )
 }
 
-export default function CallForm({ action, setters, triagers, reasons, sources, booked, date, submitLabel, lockAttribution, call }: Props) {
+export default function CallForm({ action, setters, triagers, reasons, sources, booked, bookings, date, submitLabel, lockAttribution, call }: Props) {
   const [outcome, setOutcome] = useState(call?.outcome ?? '')
   // On a saved call the answer is known: a next call date means yes. On a new result it must be picked.
   const [again, setAgain] = useState(call?.outcome && REBOOK_OUTCOMES.includes(call.outcome) ? (call.next_call_date ? 'yes' : 'no') : '')
@@ -64,6 +67,7 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
     <form action={action} className="card stack">
       <input type="hidden" name="date" value={date} />
       {call && <input type="hidden" name="id" value={call.id} />}
+      <BookedPicker calls={bookings ?? []}>
       <label>
         Prospect name
         <input name="prospect_name" required maxLength={200} defaultValue={call?.prospect_name} readOnly={!!call?.lead_id}
@@ -79,6 +83,7 @@ export default function CallForm({ action, setters, triagers, reasons, sources, 
           </>
         )}
       </label>
+      </BookedPicker>
       <PersonPicker name="setter_id" label="Setter responsible" people={setters} value={call?.setter_id ?? null}
         empty="Unknown / Unassigned" locked={lockAttribution} />
       <PersonPicker name="triager_id" label="Triager responsible" people={triagers} value={call?.triager_id ?? null}
