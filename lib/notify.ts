@@ -28,8 +28,28 @@ export function appLink(path: string) {
   return site ? `${site}${path}` : undefined
 }
 
-export const notifyEod = (body: Payload & { role: 'setter' | 'dm_setter' | 'triager' | 'closer'; name: string; date: string }) =>
-  send(process.env.MAKE_EOD_WEBHOOK_URL, body)
+// Discord refuses a message over 2,000 characters, so long notes are cut here. The app keeps them whole.
+const NOTES_MAX = 1300
+const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s)
+
+/** A triager's calls as one line each: who, what happened and the note they left. */
+export function callNotes(calls: { name: string; result: string; notes: string | null }[]) {
+  const lines = calls
+    .filter((c) => c.notes?.trim())
+    .map((c) => `> ${cut(c.name, 60)} (${c.result}): ${cut(c.notes!.trim().replace(/\s+/g, ' '), 220)}`)
+  // The Discord template trims the start, so the first line is a heading rather than a line break.
+  let text = 'one line per call'
+  for (const [i, line] of lines.entries()) {
+    // Leaves room for the closing line, so a busy day never loses a call without saying so.
+    if (text.length + line.length + 1 > NOTES_MAX - 40) return `${text}\n> …and ${lines.length - i} more in the app`
+    text += `\n${line}`
+  }
+  return lines.length ? text : null
+}
+
+export const notifyEod = (
+  body: Payload & { role: 'setter' | 'dm_setter' | 'triager' | 'closer'; name: string; date: string; notes?: string | null },
+) => send(process.env.MAKE_EOD_WEBHOOK_URL, { ...body, notes: body.notes ? cut(body.notes, NOTES_MAX) : body.notes })
 
 export const notifyEoc = (body: Payload & { prospect: string; outcome: string }) =>
   send(process.env.MAKE_EOC_WEBHOOK_URL, body)

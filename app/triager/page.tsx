@@ -6,13 +6,14 @@ import { addDays, isDate, prettyDate } from '@/lib/dates'
 import { money, time } from '@/lib/format'
 import { prettyTime, readLead } from '@/lib/leads'
 import { readTriage, triageLabel } from '@/lib/triage'
+import { readNotes } from '@/lib/notes'
 import { setLeadFlag } from '@/lib/actions'
 import Nav from '@/components/Nav'
 import Flash from '@/components/Flash'
 import CleanupNote from '@/components/CleanupNote'
 import DatePicker from '@/components/DatePicker'
 import TriageForm from '@/components/TriageForm'
-import { appLink, notifyEod } from '@/lib/notify'
+import { appLink, callNotes, notifyEod } from '@/lib/notify'
 
 const back = (date: string, p: Record<string, string> = {}) => redirect(`/triager?${q({ date, ...p })}`)
 
@@ -85,11 +86,13 @@ async function saveDownsell(formData: FormData) {
   if (result !== 'closed' && result !== 'not_closed') back(date, { error: 'Pick what happened on the downsell call.' })
   if (result === 'closed' && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) back(date, { error: 'Enter the cash collected on the downsell.' })
   if (cashRaw && !/^\d+(\.\d{1,2})?$/.test(cashRaw)) back(date, { error: 'Cash collected must be a number.' })
+  const downsell_notes = readNotes(formData, 'downsell_notes')
+  if (!downsell_notes) back(date, { error: 'Add a note: why did they buy, or why not?' })
   const { error } = await supabase
     .from('triage_calls')
     .update({
       downsell_result: result, downsell_cash: cashRaw ? Number(cashRaw) : result === 'closed' ? 0 : null,
-      downsell_notes: String(formData.get('downsell_notes') ?? '').trim() || null, downsell_at: new Date().toISOString(),
+      downsell_notes, downsell_at: new Date().toISOString(),
     })
     .eq('id', String(formData.get('id')))
     .eq('outcome', 'downsell')
@@ -113,11 +116,14 @@ async function confirmEod(formData: FormData) {
     .select('pushed_to_closer')
     .maybeSingle()
   if (error) back(date, { error: error.message })
+  const { data: calls } = await supabase.from('triage_calls').select('prospect_name, outcome, notes')
+    .eq('triager_id', rep.id).eq('report_date', date).order('submitted_at')
   await notifyEod({
     role: 'triager', name: rep.name, date, ...v, no_shows: Number(d?.no_show ?? 0),
     pushed_to_closer: saved?.pushed_to_closer ?? Number(d?.pushed ?? 0),
     downsell: downsell ?? 0, bad_fit: Number(d?.bad_fit ?? 0), nurture: Number(d?.nurture ?? 0),
     ghl_updated: ghl_updated ? 'Yes' : 'Not yet', link: appLink(`/triager?date=${date}`),
+    notes: callNotes((calls ?? []).map((c) => ({ name: c.prospect_name, result: triageLabel(c.outcome), notes: c.notes }))),
   })
   back(date, { ok: 'EOD confirmed. Thanks!' })
 }
@@ -288,8 +294,9 @@ export default async function TriageCalls({ searchParams }: { searchParams: Prom
                         <span className="small muted">Required when it closed.</span>
                       </label>
                       <label>
-                        Notes (optional)
-                        <textarea name="downsell_notes" rows={2} maxLength={4000} defaultValue={d.downsell_notes ?? ''} />
+                        Notes
+                        <span className="small muted">Why did they buy, or why not?</span>
+                        <textarea name="downsell_notes" rows={2} required maxLength={4000} defaultValue={d.downsell_notes ?? ''} />
                       </label>
                       <button className="secondary">Save result</button>
                     </form>

@@ -1,3 +1,5 @@
+import { TRIAGE_NOTE } from '@/lib/notes'
+
 // What a triage call can end in. Kept separate from the closer's outcomes.
 export const TRIAGE_OUTCOMES = [
   { value: 'pushed', label: 'Pushed to Closer' },
@@ -25,13 +27,14 @@ export function readTriage(formData: FormData) {
   if (outcome === 'dq' && !dq_reason_id) return { error: 'Pick the reason this lead was disqualified.' }
   const follow_up_date = outcome === 'downsell' ? text('follow_up_date') || null : null
   if (outcome === 'downsell' && !/^\d{4}-\d{2}-\d{2}$/.test(follow_up_date ?? '')) return { error: 'Pick the date of the downsell call.' }
+  if (!text('notes')) return { error: `Add a note. ${TRIAGE_NOTE[outcome]}` }
   const g = text('ghl_updated')
   if (g !== 'yes' && g !== 'no') return { error: 'Say whether you updated the disposition in GHL.' }
   return {
     values: {
       prospect_name, source_id, outcome, dq_reason_id, follow_up_date,
       ghl_updated: g === 'yes',
-      notes: text('notes') || null,
+      notes: text('notes'),
     },
   }
 }

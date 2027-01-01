@@ -430,3 +430,4 @@ td.eod-note { max-width: 28rem; }
 .calls .owed-row a { color: inherit; display: inline; padding: 0; border: 0; background: none; box-shadow: none; }
 .owed-row button { width: auto; flex: none; margin: 0; }
 #eod-owed li { background: var(--card); border: 1px solid var(--line, rgba(0,0,0,.08)); border-radius: 12px; }
+.status-pills { margin-bottom: 1rem; }

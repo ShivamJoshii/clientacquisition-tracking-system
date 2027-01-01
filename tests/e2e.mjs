@@ -2,10 +2,14 @@
 // Needs one manager on the rep list (maya@example.com) with no login yet; the test creates
 // her login with the secret key (like "Add user" in the Supabase dashboard), then she adds
 // the other reps from the Admin screen. Run: CHROME_PATH=... SUPABASE_SECRET_KEY=... node tests/e2e.mjs
+// Start the app with MAKE_EOD_WEBHOOK_URL=http://127.0.0.1:3999 to also check what is sent to Discord.
+import { createServer } from 'node:http'
 import { chromium } from 'playwright-core'
 const BASE = 'http://127.0.0.1:3000', MAIL = 'http://127.0.0.1:54324'
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome', args: ['--no-sandbox'] })
 let failures = 0
+const sent = []
+const hook = createServer((req, res) => { let b = ''; req.on('data', (d) => { b += d }); req.on('end', () => { sent.push(JSON.parse(b)); res.end() }) }).listen(3999)
 const ok = (cond, label) => { console.log(`${cond ? 'PASS' : 'FAIL'}: ${label}`); if (!cond) failures++ }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -98,7 +102,11 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
 {
   const page = await login('sam@example.com', true)
   ok(page.url().includes('/setter'), 'Setter lands on Setter EOD')
-  await page.fill('input[name=dials]', '310'); await page.fill('input[name=talk_minutes]', '95'); await page.fill('input[name=pickups]', '60'); await page.fill('input[name=conversations]', '30'); await page.fill('input[name=quality_convos]', '20'); await page.fill('input[name=disqualified]', '5'); await page.fill('input[name=sets_reported]', '0'); await page.click('button:has-text("Submit EOD")')
+  await page.fill('input[name=dials]', '310'); await page.fill('input[name=talk_minutes]', '95'); await page.fill('input[name=pickups]', '60'); await page.fill('input[name=conversations]', '30'); await page.fill('input[name=quality_convos]', '20'); await page.fill('input[name=disqualified]', '5'); await page.fill('input[name=sets_reported]', '0')
+  ok((await page.locator('[data-not-set]').textContent()).includes('20 people were a fit but were not set'), 'The notes box asks why the people who were a fit were not set')
+  await page.click('button:has-text("Submit EOD")'); await page.waitForTimeout(500)
+  ok(!page.url().includes('ok=1'), 'A setter EOD cannot be submitted without notes')
+  await page.fill('textarea[name=notes]', 'Most had no budget until January'); await page.click('button:has-text("Submit EOD")')
   await page.waitForURL(/ok=1/)
   await page.fill('input[name=dials]', '300'); await page.click('button:has-text("Update EOD")')
   await page.waitForURL(/ok=1/)
@@ -122,6 +130,11 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     if (['no_show', 'pitched_not_closed'].includes(outcome)) await page.selectOption('select[name=booked_again]', 'no')
     if (outcome === 'disqualified') await page.selectOption('select[name=dq_reason_id]', { label: 'Wrong fit' })
     if (cash) await page.fill('input[name=cash_collected]', cash)
+    if (name === 'Pat Prospect') {
+      await page.click('button:has-text("Save call")'); await page.waitForTimeout(500)
+      ok(!page.url().includes('ok=') && (await page.locator('[data-note-question]').textContent()).includes('What made them buy'), 'A call result cannot be saved without a note, and the question fits the outcome')
+    }
+    await page.fill('form.card textarea[name=notes]', `Note about ${name}`)
     await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save call")')])
   }
   await add('Pat Prospect', 'Sam Setter', 'closed_won', '5000', 'Tia Triager', 5)
@@ -171,6 +184,8 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     if (outcome === 'dq') await page.selectOption('#add-triage select[name=dq_reason_id]', { index: 1 })
     if (outcome === 'downsell') await page.fill('#add-triage input[name=follow_up_date]', await page.getAttribute('#add-triage input[name=follow_up_date]', 'min'))
     if (ghl) await page.selectOption('#add-triage select[name=ghl_updated]', ghl)
+    if (outcome === 'nurture') ok((await page.locator('#add-triage [data-note-question]').textContent()).includes("aren't a DQ"), 'A triage call that is not a DQ and not pushed asks why')
+    await page.fill('#add-triage textarea[name=notes]', `Note about ${name}`)
     await page.click('#add-triage button:has-text("Save call")')
   }
   await triage('Gil Noghl', 'bad_fit', { ghl: null }); await page.waitForTimeout(500)
@@ -185,7 +200,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok((await page.locator('li[data-triage="Dora Downsell"]').textContent()).includes('Pushed to Downsell') && (await page.locator('li[data-triage="Dora Downsell"]').textContent()).includes('Downsell call on'), 'Pushed to Downsell is saved with the date of the downsell call')
   const dora = page.locator('li[data-downsell="Dora Downsell"]')
   ok(await dora.count() === 1 && (await dora.textContent()).includes('Needs a result'), 'The downsell call waits on the triager\'s screen for its result')
-  await dora.locator('select[name=downsell_result]').selectOption('closed')
+  await dora.locator('select[name=downsell_result]').selectOption('closed'); await dora.locator('textarea[name=downsell_notes]').fill('Took the starter plan')
   await dora.locator('button:has-text("Save result")').click(); await page.waitForURL(/error=/)
   ok((await page.locator('.flash.err').textContent()).includes('cash collected'), 'A closed downsell asks for the cash collected')
   await page.goto(`${BASE}/triager`)
@@ -202,6 +217,10 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
     'The triager is reminded which call is not updated in GHL yet')
   await page.click('button:has-text("Confirm EOD")'); await page.waitForURL(/ok=EOD/)
   ok(await page.locator('text=EOD confirmed for').count() === 1, 'Triager confirms the day without typing any totals')
+  if (process.env.MAKE_EOD_WEBHOOK_URL) {
+    const post = sent.findLast((b) => b.role === 'triager')
+    ok(post?.notes?.split('\n').length === 7 && post.notes.includes('> Nora Nurture (Nurture): Note about Nora Nurture'), "The triager's note on every call is sent to Discord with their EOD")
+  }
   await shot(page, '04-triager-eod')
 }
 
@@ -234,6 +253,19 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.goto(`${BASE}/dashboard?range=today&tab=closers`); await shot(page, '12-dashboard-closers')
   ok(await page.locator('#ghl-check[data-not-updated="1"]').count() === 1 && (await page.locator('#ghl-check').textContent()).includes('Ned Noshow'), 'Managers see the call where the closer said GHL was not updated yet')
   ok(await cell('Cara Closer', 'Pitch-to-close') === '50.0%', 'Closers tab: pitch-to-close 50%')
+  const caraEod = page.locator('#closer-eods tr[data-eod^="Cara Closer"]')
+  ok(await caraEod.count() === 1 && (await caraEod.textContent()).includes('Not confirmed') && (await caraEod.textContent()).includes('$6,000'), 'Closers tab: a closer with calls but no confirmed EOD shows Not confirmed, with the cash')
+  ok((await page.locator('#closer-eods tr[data-eod^="Cole Closer"]').textContent()).includes('Confirmed'), 'Closers tab: a confirmed zero-call EOD is listed')
+  await page.goto(`${BASE}/dashboard?range=today&tab=calls`); await shot(page, '14-dashboard-calls')
+  const chip = async (k) => (await page.locator(`[data-status=${k}]`).textContent()).replace(/\D/g, '')
+  ok(await page.locator('#call-status[data-rows="10"]').count() === 1, 'Calls tab lists all 4 closer calls and 6 triage calls of the day')
+  ok(await chip('showed') === '8' && await chip('no_show') === '2' && await chip('follow_up') === '2' && await chip('dq') === '3' && await chip('closed') === '1' && await chip('not_closed') === '1' && await chip('upcoming') === '1',
+    'Calls tab counts showed, no-show, follow-ups, DQ, closed, not closed and upcoming')
+  await page.click('[data-status=dq]'); await page.waitForURL(/status=dq/); await page.settle()
+  ok((await page.locator('#call-status tbody tr').allTextContents()).length === 3 && (await page.locator('tr[data-call="Dee Dq"]').textContent()).includes('Note about Dee Dq'), 'Filtering by DQ shows only those calls, each with the note that says why')
+  await page.selectOption('.filters-form select[name=type]', 'closer')
+  await Promise.all([page.waitForURL(/type=closer/), page.click('.filters-form button')]); await page.settle()
+  ok(page.url().includes('status=dq') && await page.locator('#call-status[data-rows="1"]').count() === 1, 'Status and call type filters combine')
   await page.goto(`${BASE}/dashboard?range=today&tab=triagers`); await shot(page, '13-dashboard-triagers')
   ok(await page.locator('#ghl-check[data-not-updated="1"]').count() === 1 && (await page.locator('#ghl-check').textContent()).includes('Nick Noshow'), 'Managers see the triage call that is not updated in GHL yet')
   ok(await cell('Tia Triager', 'Held') === '5' && await cell('Tia Triager', 'Show rate') === '83.3%' && await cell('Tia Triager', 'Pushed') === '1', 'Triagers tab: 5 held, 83% show rate, 1 pushed, counted from the calls')
@@ -335,6 +367,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.click('text=Lena Lead'); await page.waitForURL(/\/calls\/[0-9a-f-]+/)
   ok((await page.locator('.lead-info').textContent()).includes('2:30 PM') && (await page.locator('.lead-info').textContent()).includes('Handoff and WhatsApp group chat: done'),
     'Closer sees the call time and the handoff checkbox before the call')
+  ok((await page.locator('.lead-info').textContent()).includes('Referral'), 'Closer sees where the lead came from before the call')
   await shot(page, '31-closer-lead-call')
   await page.selectOption('select[name=outcome]', 'disqualified')
   ok(await page.locator('select[name=dq_reason_id]').count() === 1, 'A DQ asks for the reason')
@@ -343,6 +376,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.selectOption('select[name=ghl_updated]', 'yes')
   const d = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10)
   await page.fill('input[name=next_call_date]', d)
+  await page.fill('textarea[name=notes]', 'Wants to ask their partner')
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save changes")')])
   await page.goto(`${BASE}/calls?date=${d}`)
   ok(await page.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 1, 'A follow-up puts the lead on the closer\'s list for that date')
@@ -352,6 +386,9 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const page = await login('maya@example.com')
   const tile = async (label) => (await page.locator(`.tile:has(span:text-is("${label}")) strong`).textContent())
   ok(await tile('Sets booked') === '1', 'Sets booked is counted from leads')
+  await page.goto(`${BASE}/dashboard?range=today&tab=setters`)
+  ok((await page.locator('#sets-by-source tr[data-row="Tia Triager"]:has-text("Setter") td[data-source=Referral]').textContent()) === '1', 'Setters tab shows the source of each person\'s sets')
+  await page.goto(`${BASE}/dashboard`)
   await page.click('.nav a:has-text("Leads")'); await page.waitForURL(/\/leads/); await page.settle()
   const row = page.locator('tbody tr:has-text("Lena Lead")')
   ok(await row.count() === 1 && (await row.textContent()).includes('Done') && (await row.textContent()).includes('Tia Triager'),
@@ -407,6 +444,8 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   const page = await login('dina@example.com', true)
   ok(page.url().includes('/dm'), 'DM setter lands on the DM setter EOD')
   for (const [k, v] of [['new_messages', '40'], ['follow_ups', '25'], ['quality_convos', '9'], ['links_sent', '5'], ['calls_booked', '1']]) await page.fill(`input[name=${k}]`, v)
+  ok((await page.locator('[data-not-set]').textContent()).includes('8 people were a fit'), 'The DM setter EOD asks why 8 people were not booked')
+  await page.fill('textarea[name=notes]', 'Waiting on replies')
   await page.click('button:has-text("Submit EOD")'); await page.waitForURL(/ok=1/)
   ok((await page.locator('[data-sets=missing]').textContent()).includes('the 1 person'), 'DM setter is asked for the person behind the booked call')
   await page.fill('input[name=lead_name]', 'Dee Em'); await page.selectOption('select[name=source_id]', { label: 'Organic' }); await page.selectOption('select[name=closer_id]', { label: 'Cole Closer' }); await page.fill('input[name=call_time]', '09:15')
@@ -442,6 +481,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.selectOption('select[name=booked_again]', 'yes')
   ok(await page.locator('input[name=next_call_date][required]').count() === 1, 'Booked again: yes asks for the new date')
   await page.selectOption('select[name=booked_again]', 'no')
+  await page.fill('form.card textarea[name=notes]', 'Called and texted twice, no answer')
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save changes")')]); await page.settle()
   ok(!page.url().includes(d) && (await page.locator('body').textContent()).includes('moved to today'), 'A result on a call booked for a later day is accepted and moves the call to today')
   ok(await page.locator('.calls li:has-text("Lena Lead")').count() >= 1 && await page.locator('.card:not(#all-calls) .calls li:has-text("Lena Lead") .tag.pending').count() === 0, 'The early call shows on today\'s list with its result')
@@ -457,6 +497,7 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   await page.selectOption('select[name=outcome]', 'no_show')
   await page.selectOption('select[name=ghl_updated]', 'yes')
   await page.selectOption('select[name=booked_again]', 'no')
+  await page.fill('form.card textarea[name=notes]', 'Called and texted twice, no answer')
   await Promise.all([page.waitForNavigation(), page.click('button:has-text("Save call")')]); await page.settle()
   ok((await page.locator('body').textContent()).includes('already booked for you') && await page.locator('.calls li:has-text("Dee Em")').count() === 1
     && await page.locator('.calls li:has-text("Dee Em") .tag.pending').count() === 0, 'A typed name that matches a booked lead puts the result on that lead, not on a new call')
@@ -544,5 +585,6 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.SHOTS ?? '/t
   ok((await cole.locator('.flash.ok').last().textContent()).includes('EOD confirmed'), 'A closer confirms the day, with cash collected outside calls when there is any')
 }
 await browser.close()
+hook.close()
 console.log(failures ? `${failures} FAILED` : 'All app checks passed.')
 process.exit(failures ? 1 : 0)
